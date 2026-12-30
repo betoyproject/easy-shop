@@ -1,0 +1,4 @@
+@import "@fontsource-variable/geist";
+html{scroll-behavior:smooth}
+body{margin:0;font-family:"Geist Variable",Arial,sans-serif;background:#fbfaf7}
+button,input{font-family:inherit}

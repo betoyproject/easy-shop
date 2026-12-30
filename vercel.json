@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    { "source": "/login", "destination": "/index.html" },
+    { "source": "/register", "destination": "/index.html" },
+    { "source": "/channel/:channelId", "destination": "/index.html" },
+    { "source": "/:personId([A-Za-z0-9_-]+)", "destination": "/index.html" }
+  ]
+}

@@ -1,0 +1,205 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signed() { return request.auth != null; }
+    function uid() { return request.auth.uid; }
+    function text(t, max) { return t is string && t.size() > 0 && t.size() <= max; }
+    match /easyShopUsers/{user} {
+      allow get: if signed() && uid() == user;
+      allow create: if signed() && uid() == user
+        && request.resource.data.role == 'buyer'
+        && request.resource.data.keys().hasOnly(['role','email','name','createdAt']);
+    }
+    function recentLogin() {
+      return request.auth.token.auth_time * 1000 > request.time.toMillis() - 300000;
+    }
+    function validTyping(d) {
+      return d.keys().hasOnly(['updated']) && d.updated is timestamp;
+    }
+    match /scProfiles/{user}/reads/{room} {
+      function own() { return signed() && uid() == user; }
+      function valid() {
+        return request.resource.data.keys().hasOnly(['through'])
+          && request.resource.data.through is timestamp
+          && request.resource.data.through <= request.time;
+      }
+      allow read,delete: if own();
+      allow create: if own() && valid();
+      allow update: if own() && valid()
+        && request.resource.data.through >= resource.data.through;
+    }
+    match /scProfiles/{user} {
+      function validProfile(d) {
+        return d.keys().hasOnly(['name','bio','imageVersion'])
+          && text(d.name,60) && d.get('bio','') is string && d.get('bio','').size() <= 240
+          && d.get('imageVersion',1) is int && d.get('imageVersion',1) > 0;
+      }
+      allow get: if signed();
+      allow create: if signed() && user == uid() && validProfile(request.resource.data);
+      allow update: if signed() && user == uid()
+        && ((!resource.data.get('deleted',false) && validProfile(request.resource.data))
+          || (recentLogin() && request.resource.data == {'deleted':true,'name':'Deleted user'}));
+    }
+    match /scPublicProfiles/{user} {
+      function matchesProfile() {
+        let source = get(/databases/$(database)/documents/scProfiles/$(user)).data;
+        return request.resource.data.name == source.name
+          && request.resource.data.get('imageVersion',0) == source.get('imageVersion',0);
+      }
+      function validPublicProfile(d) {
+        return d.keys().hasOnly(['name','imageVersion']) && text(d.name,60)
+          && d.get('imageVersion',0) is int && d.get('imageVersion',0) >= 0;
+      }
+      allow get: if true;
+      allow list: if false;
+      allow create, update: if signed() && validPublicProfile(request.resource.data)
+        && matchesProfile();
+    }
+    function validMessage(d) {
+      return d.keys().hasOnly(['sender','text','gif','sticker','sent','pin','reactions','anonymous'])
+        && d.sender == uid() && d.text is string && d.text.size() <= 4000
+        && (d.text.size() > 0 || d.keys().hasAny(['gif','sticker']))
+        && !(d.keys().hasAll(['gif','sticker']))
+        && (!d.keys().hasAny(['gif']) || validKlipyAsset(d.gif))
+        && (!d.keys().hasAny(['sticker']) || validKlipyAsset(d.sticker))
+        && d.sent == request.time
+        && d.pin == false && d.reactions == {} && d.get('anonymous',false) == false;
+    }
+    function validKlipyAsset(media) {
+      return media is map && media.keys().hasOnly(['url','slug','title'])
+        && media.url is string && media.url.size() <= 2048
+        && media.url.matches('https://([a-zA-Z0-9-]+[.])*klipy[.]com/.*')
+        && text(media.slug,200) && media.title is string && media.title.size() <= 200;
+    }
+    function validGlobalMessage(d) {
+      return d.keys().hasOnly(['sender','text','gif','sticker','sent','pin','reactions','anonymous','guestName'])
+        && text(d.sender,80) && d.text is string && d.text.size() <= 4000
+        && (d.text.size() > 0 || d.keys().hasAny(['gif','sticker']))
+        && !(d.keys().hasAll(['gif','sticker']))
+        && (!d.keys().hasAny(['gif']) || validKlipyAsset(d.gif))
+        && (!d.keys().hasAny(['sticker']) || validKlipyAsset(d.sticker))
+        && d.sent == request.time
+        && d.pin == false && d.reactions == {} && d.anonymous == true
+        && ((!signed() && d.sender.matches('guest-[A-Za-z0-9-]{20,60}')
+          && d.get('guestName','') is string && d.get('guestName','').matches('[A-Z][a-z]{2,12}[A-Z][a-z]{2,12}'))
+          || (signed() && d.sender == 'anon-' + uid()
+            && d.get('guestName','') is string && d.get('guestName','').matches('[A-Z][a-z]{2,12}[A-Z][a-z]{2,12}')));
+    }
+    function validEdit(d) {
+      return d.diff(resource.data).affectedKeys().hasOnly(['pin','reactions'])
+        && d.pin is bool && d.reactions is map
+        && d.reactions.diff(resource.data.reactions).affectedKeys().hasOnly([uid()])
+        && d.reactions.get(uid(),[]) is list
+        && d.reactions.get(uid(),[]).size() <= 12
+        && d.reactions.get(uid(),[]).hasOnly([
+          '❤️', '🧡', '💛', '💚', '💙', '💜', '🖤', '🤍', '🤎', '💖',
+          '💗', '💓', '💞', '💕', '💘', '💝', '💔', '😍', '🥰', '😘',
+          '😻', '😂', '🤣', '😅', '😊', '😎', '🥹', '😭', '🥺', '😢',
+          '😤', '😡', '🤬', '🤯', '😱', '😳', '🤔', '🫠', '🙄', '😴',
+          '🤤', '😏', '🤨', '😬', '🤡', '💀', '👻', '🤖', '👽', '😈',
+          '👿', '👍', '👎', '👊', '✊', '🤝', '👏', '🙌', '👐', '🤲',
+          '🙏', '💪', '🫶', '🫰', '🤌', '👌', '✌️', '🤞', '🤟', '🤘',
+          '👋', '🖐️', '☝️', '👇', '👀', '🔥', '💯', '🚀', '⚡', '✨',
+          '🌟', '💥', '🎯', '🏆', '👑', '💎', '🤑', '😮‍💨', '🗿', '🫡',
+          '🤪', '😜', '😝', '😛', '🤭', '🤫', '🥴', '🤧', '💦', '🍑',
+          '🍆', '🧌', '🐸', '🐒', '🦍', '🦆', '🎉', '🎊', '🥳', '🍾',
+          '🎂', '🎁', '🎈', '🏅', '🥇', '🎶', '🎵', '💃', '🕺', '🌈',
+          '☀️', '🌙', '⭐', '🌸', '🌹', '🌻', '🍀', '☕', '🍕', '🍔',
+          '🍟', '🍿', '🍺', '🥂', '✍️', '📝', '💬', '💭', '❣️', '💤',
+          '💢', '💫', '❤️‍🔥', '❤️‍🩹', '🫣', '🫢', '🫨', '🫥', '🫤'
+        ]);
+    }
+    match /scGlobalMessages/{message} {
+      allow read: if true;
+      allow delete: if signed() && resource.data.sender == uid();
+      allow create: if (signed() && validMessage(request.resource.data)) || validGlobalMessage(request.resource.data);
+      allow update: if signed() && validEdit(request.resource.data)
+        && request.resource.data.pin == resource.data.pin;
+    }
+    match /scGlobalTyping/{user} {
+      allow read: if signed();
+      allow create, update: if signed() && uid() == user && validTyping(request.resource.data);
+      allow delete: if signed() && uid() == user;
+    }
+    match /scRooms/{room} {
+      function member() { return signed() && uid() in resource.data.members; }
+      function validRoom(d) {
+        return d.keys().hasOnly(['members','owner','kind','name'])
+          && d.owner == uid() && d.members is list && d.members.size() >= 2
+          && d.members.size() <= 50 && d.members[0] == uid()
+          && d.members.toSet().size() == d.members.size()
+          && ((d.kind == 'group' && text(d.name,80))
+            || (d.kind == 'request' && d.name == '' && d.members.size() == 2
+              && d.members[1] is string
+              && exists(/databases/$(database)/documents/scProfiles/$(d.members[1]))
+              && (room == uid() + ':' + d.members[1] || room == d.members[1] + ':' + uid())));
+      }
+      function manager(r) {
+        return uid() == r.owner || uid() in r.get('admins', []);
+      }
+      function validGroupUpdate(old, d) {
+        let admins = d.get('admins', []);
+        let previous = old.get('admins', []);
+        let changed = d.diff(old).affectedKeys();
+        let leaving = !changed.hasAny(['name','imageVersion'])
+          && d.members == old.members.removeAll([uid()])
+          && admins == previous.removeAll([uid()]);
+        return old.kind == 'group' && changed.hasOnly(['name','members','admins','imageVersion'])
+          && (!changed.hasAny(['imageVersion']) || (d.imageVersion is int && d.imageVersion > 0))
+          && text(d.name,80) && d.members is list && d.members.size() <= 50
+          && d.members.toSet().size() == d.members.size() && old.owner in d.members
+          && admins is list && admins.toSet().size() == admins.size()
+          && !(old.owner in admins) && d.members.hasAll(admins)
+          && (old.owner == uid() || leaving
+            || (uid() in previous && admins == previous));
+      }
+      function ownerLeaving(old,d) {
+        return old.kind == 'group' && old.owner == uid()
+          && d.diff(old).affectedKeys().hasOnly(['members','owner','admins'])
+          && d.members == old.members.removeAll([uid()])
+          && ((d.members.size()==0 && d.owner=='') || d.owner in d.members)
+          && d.admins == old.get('admins',[]).removeAll([uid(),d.owner]);
+      }
+      allow update: if member() && (ownerLeaving(resource.data,request.resource.data)
+        || (resource.data.kind == 'dm' && request.resource.data.closed == true
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['closed'])))
+        && recentLogin()
+        && getAfter(/databases/$(database)/documents/scProfiles/$(request.auth.uid)).data.deleted == true;
+      allow update: if member() && validGroupUpdate(resource.data,request.resource.data);
+      allow read: if member();
+      allow create: if signed() && validRoom(request.resource.data);
+      allow update: if member() && resource.data.kind == 'request'
+        && resource.data.owner != uid() && request.resource.data.kind == 'dm'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['kind']);
+      allow delete: if member() && resource.data.kind == 'request';
+
+      match /messages/{message} {
+        function active() {
+          let r = get(/databases/$(database)/documents/scRooms/$(room)).data;
+          return signed() && uid() in r.members && r.kind in ['dm','group']
+            && (request.method in ['get','list','delete'] || !r.get('closed',false));
+        }
+        allow read: if active();
+        allow delete: if active() && resource.data.sender == uid();
+        allow create: if active() && validMessage(request.resource.data);
+        function canPin() {
+          let r = get(/databases/$(database)/documents/scRooms/$(room)).data;
+          return r.kind == 'dm' || manager(r);
+        }
+        allow update: if active() && validEdit(request.resource.data)
+          && (request.resource.data.pin == resource.data.pin || canPin());
+      }
+      match /typing/{user} {
+        function typingRoom() {
+          return get(/databases/$(database)/documents/scRooms/$(room)).data;
+        }
+        allow read: if signed() && uid() in typingRoom().members
+          && typingRoom().kind in ['dm','group'];
+        allow create, update: if signed() && uid() in typingRoom().members && uid() == user
+          && typingRoom().kind in ['dm','group'] && !typingRoom().get('closed',false)
+          && validTyping(request.resource.data);
+        allow delete: if signed() && uid() == user;
+      }
+    }
+  }
+}
