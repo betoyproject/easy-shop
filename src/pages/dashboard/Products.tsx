@@ -17,6 +17,18 @@ import { auth, db } from "../../firebase";
 
 type Category = "Women" | "Men" | "Kids";
 
+type ProductVariant = {
+    id: string;
+    name: string;
+    sku: string;
+    options: {
+        color: string;
+        size: string;
+    };
+    price: number;
+    stock: number;
+};
+
 type Product = {
     id: string;
     name: string;
@@ -27,17 +39,36 @@ type Product = {
     badge?: string;
     images: string[];
     color: string;
+    slug?: string;
+    description?: string;
+    sku?: string;
+    categoryId?: string;
+    categoryName?: string;
+    brand?: string;
+    compareAtPrice?: number;
+    costPrice?: number;
+    currency?: string;
+    stock?: number;
+    lowStockThreshold?: number;
+    hasVariants?: boolean;
+    variants?: ProductVariant[];
+    tags?: string[];
+    status?: "active" | "draft" | "inactive";
+    isFeatured?: boolean;
+    weight?: number;
+    weightUnit?: string;
 };
 
-type ProductValues = Omit<Product, "id" | "rating">;
+type ProductValues = Omit<Product, "id" | "rating" | "color" | "badge"> & {
+    color?: string;
+    badge?: string;
+};
 type ImageEntry = { src: string; file?: File };
 
 const fields = [
     { key: "name", label: "Name", type: "text", required: true },
     { key: "price", label: "Price ($)", type: "number", required: true },
     { key: "oldPrice", label: "Old price ($)", type: "number", required: false },
-    { key: "color", label: "Color", type: "text", required: true },
-    { key: "badge", label: "Badge", type: "text", required: false },
 ] as const;
 
 const input = "mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 font-normal focus:outline-2 focus:outline-emerald-500";
@@ -50,6 +81,7 @@ function saveErrorMessage(error: unknown) {
     if (message.includes("unsupported field value: undefined") || message.includes("invalid-argument")) {
         return "Could not save the product because one of the optional fields is invalid. Please check the form and try again.";
     }
+
     if (message.includes("Sign in again")) {
         return "Your session expired. Sign in again before saving.";
     }
@@ -60,6 +92,10 @@ function saveErrorMessage(error: unknown) {
         return "The product was saved, but a removed image could not be deleted from Cloudinary.";
     }
     return "Could not save the product. Please try again.";
+}
+
+function cleanCreateValues(values: ProductValues) {
+    return Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined));
 }
 
 async function uploadImage(file: File) {
@@ -109,9 +145,23 @@ function ProductForm({ product, onSave, onCancel }: {
         category: product?.category ?? ("Women" as Category),
         price: product ? String(product.price) : "",
         oldPrice: product?.oldPrice ? String(product.oldPrice) : "",
-        color: product?.color ?? "",
-        badge: product?.badge ?? "",
+        slug: product?.slug ?? "",
+        description: product?.description ?? "",
+        sku: product?.sku ?? "",
+        categoryId: product?.categoryId ?? "",
+        categoryName: product?.categoryName ?? product?.category ?? "",
+        brand: product?.brand ?? "",
+        compareAtPrice: product?.compareAtPrice ? String(product.compareAtPrice) : "",
+        costPrice: product?.costPrice ? String(product.costPrice) : "",
+        currency: product?.currency ?? "USD",
+        lowStockThreshold: product?.lowStockThreshold !== undefined ? String(product.lowStockThreshold) : "5",
+        tags: product?.tags?.join(", ") ?? "",
+        status: (product?.status ?? "active") as "active" | "draft" | "inactive",
+        isFeatured: product?.isFeatured ?? false,
+        weight: product?.weight ? String(product.weight) : "",
+        weightUnit: product?.weightUnit ?? "kg",
     });
+    const [variants, setVariants] = useState<ProductVariant[]>(product?.variants ?? []);
     const [entries, setEntries] = useState<ImageEntry[]>(() =>
         product?.images.map((src) => ({ src })) ?? [],
     );
@@ -145,7 +195,16 @@ function ProductForm({ product, onSave, onCancel }: {
         if (entries.length === 0) return setError("Upload at least one image.");
         const price = Number(form.price);
         const oldPrice = form.oldPrice ? Number(form.oldPrice) : undefined;
-        if (!Number.isFinite(price) || price <= 0 || (oldPrice !== undefined && (!Number.isFinite(oldPrice) || oldPrice <= 0))) {
+        const compareAtPrice = form.compareAtPrice ? Number(form.compareAtPrice) : undefined;
+        const costPrice = form.costPrice ? Number(form.costPrice) : undefined;
+        const weight = form.weight ? Number(form.weight) : undefined;
+        const lowStockThreshold = Number(form.lowStockThreshold);
+        if (!Number.isFinite(price) || price <= 0 ||
+            (oldPrice !== undefined && (!Number.isFinite(oldPrice) || oldPrice <= 0)) ||
+            (compareAtPrice !== undefined && (!Number.isFinite(compareAtPrice) || compareAtPrice <= 0)) ||
+            (costPrice !== undefined && (!Number.isFinite(costPrice) || costPrice <= 0)) ||
+            (weight !== undefined && (!Number.isFinite(weight) || weight <= 0)) ||
+            !Number.isFinite(lowStockThreshold) || lowStockThreshold < 0) {
             return setError("Enter valid prices.");
         }
         setBusy(true);
@@ -156,9 +215,24 @@ function ProductForm({ product, onSave, onCancel }: {
                 category: form.category,
                 price,
                 oldPrice,
-                color: form.color.trim(),
-                badge: form.badge.trim() || undefined,
+                slug: form.slug.trim() || undefined,
+                description: form.description.trim() || undefined,
+                sku: form.sku.trim() || undefined,
+                categoryId: form.categoryId.trim() || undefined,
+                categoryName: form.categoryName.trim() || undefined,
+                brand: form.brand.trim() || undefined,
+                compareAtPrice,
+                costPrice,
+                currency: form.currency.trim().toUpperCase() || "USD",
+                lowStockThreshold,
                 images: entries.filter((entry) => !entry.file).map((entry) => entry.src),
+                hasVariants: variants.length > 0,
+                variants,
+                tags: form.tags.split(",").map((tag) => tag.trim()).filter(Boolean),
+                status: form.status as "active" | "draft" | "inactive",
+                isFeatured: form.isFeatured,
+                weight,
+                weightUnit: form.weightUnit,
             }, entries.filter((entry) => entry.file).map((entry) => entry.file as File),
             product?.images.filter((src) => !entries.some((entry) => entry.src === src)) ?? []);
         } catch (err) {
@@ -166,6 +240,30 @@ function ProductForm({ product, onSave, onCancel }: {
         } finally {
             setBusy(false);
         }
+
+    }
+
+    function addVariant() {
+        setVariants((current) => [...current, {
+            id: crypto.randomUUID(),
+            name: "",
+            sku: "",
+            options: { color: "", size: "" },
+            price: Number(form.price) || 0,
+            stock: 0,
+        }]);
+    }
+
+    function updateVariant(index: number, patch: Partial<ProductVariant>) {
+        setVariants((current) => current.map((variant, i) =>
+            i === index ? { ...variant, ...patch } : variant,
+        ));
+    }
+
+    function updateVariantOption(index: number, key: "color" | "size", value: string) {
+        setVariants((current) => current.map((variant, i) =>
+            i === index ? { ...variant, options: { ...variant.options, [key]: value } } : variant,
+        ));
     }
 
     return (
@@ -193,6 +291,53 @@ function ProductForm({ product, onSave, onCancel }: {
                         <option>Kids</option>
                     </select>
                 </label>
+            </div>
+
+            <div className="space-y-3">
+                <h3 className="text-sm font-semibold">Product details</h3>
+                <div className="grid gap-4 sm:grid-cols-2">
+                    <label className="text-sm font-medium">Slug<input className={input} value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value })} /></label>
+                    <label className="text-sm font-medium">SKU<input className={input} value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} /></label>
+                    <label className="text-sm font-medium">Category ID<input className={input} value={form.categoryId} onChange={(e) => setForm({ ...form, categoryId: e.target.value })} /></label>
+                    <label className="text-sm font-medium">Category name<input className={input} value={form.categoryName} onChange={(e) => setForm({ ...form, categoryName: e.target.value })} /></label>
+                    <label className="text-sm font-medium">Brand<input className={input} value={form.brand} onChange={(e) => setForm({ ...form, brand: e.target.value })} /></label>
+                    <label className="text-sm font-medium">Currency<input className={input} value={form.currency} onChange={(e) => setForm({ ...form, currency: e.target.value })} /></label>
+                    <label className="text-sm font-medium">Compare-at price ($)<input type="number" min="0.01" step="0.01" className={input} value={form.compareAtPrice} onChange={(e) => setForm({ ...form, compareAtPrice: e.target.value })} /></label>
+                    <label className="text-sm font-medium">Cost price ($)<input type="number" min="0.01" step="0.01" className={input} value={form.costPrice} onChange={(e) => setForm({ ...form, costPrice: e.target.value })} /></label>
+                    <label className="text-sm font-medium">Low stock threshold<input required type="number" min="0" step="1" className={input} value={form.lowStockThreshold} onChange={(e) => setForm({ ...form, lowStockThreshold: e.target.value })} /></label>
+                    <label className="text-sm font-medium">Weight<input type="number" min="0.01" step="0.01" className={input} value={form.weight} onChange={(e) => setForm({ ...form, weight: e.target.value })} /></label>
+                    <label className="text-sm font-medium">Weight unit<select className={input} value={form.weightUnit} onChange={(e) => setForm({ ...form, weightUnit: e.target.value })}><option>kg</option><option>g</option><option>lb</option></select></label>
+                    <label className="text-sm font-medium">Status<select className={input} value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value as "active" | "draft" | "inactive" })}><option value="active">Active</option><option value="draft">Draft</option><option value="inactive">Inactive</option></select></label>
+                    <label className="text-sm font-medium">Tags<input className={input} value={form.tags} placeholder="sneakers, running, shoes" onChange={(e) => setForm({ ...form, tags: e.target.value })} /></label>
+                    <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={form.isFeatured} onChange={(e) => setForm({ ...form, isFeatured: e.target.checked })} /> Featured product</label>
+                    <label className="text-sm font-medium sm:col-span-2">Description<textarea rows={4} className={input} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
+                </div>
+            </div>
+
+            <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-semibold">Product variants</h3>
+                    <button type="button" className={secondary} onClick={addVariant}><Plus className="size-4" /> Add variant</button>
+                </div>
+                {variants.map((variant, index) => (
+                    <div key={variant.id} className="space-y-3 rounded-lg border border-stone-200 p-3">
+                        <div className="flex items-center justify-between">
+                            <span className="text-sm font-medium">Variant {index + 1}</span>
+                            <button type="button" aria-label={`Remove variant ${index + 1}`} className="rounded p-1 hover:bg-stone-100" onClick={() => setVariants((current) => current.filter((_, i) => i !== index))}>
+                                <X className="size-4" />
+                            </button>
+                        </div>
+                        <div className="grid gap-3 sm:grid-cols-2">
+                            <label className="text-sm font-medium">Name<input required className={input} value={variant.name} onChange={(e) => updateVariant(index, { name: e.target.value })} /></label>
+                            <label className="text-sm font-medium">SKU<input required className={input} value={variant.sku} onChange={(e) => updateVariant(index, { sku: e.target.value })} /></label>
+                            <label className="text-sm font-medium">Color<input className={input} value={variant.options.color} onChange={(e) => updateVariantOption(index, "color", e.target.value)} /></label>
+                            <label className="text-sm font-medium">Size<input className={input} value={variant.options.size} onChange={(e) => updateVariantOption(index, "size", e.target.value)} /></label>
+                            <label className="text-sm font-medium">Price ($)<input required type="number" min="0.01" step="0.01" className={input} value={variant.price || ""} onChange={(e) => updateVariant(index, { price: Number(e.target.value) })} /></label>
+                            <label className="text-sm font-medium">Stock<input required type="number" min="0" step="1" className={input} value={variant.stock} onChange={(e) => updateVariant(index, { stock: Number(e.target.value) })} /></label>
+                        </div>
+                    </div>
+                ))}
+                {variants.length === 0 && <p className="text-sm text-stone-500">No variants. This product has one standard option.</p>}
             </div>
 
             <div>
@@ -255,11 +400,9 @@ const Products = () => {
     }
 
     async function create(values: ProductValues, files: File[]) {
-        const { oldPrice, badge, ...required } = values;
         const created = await addDoc(productsRef, {
-            ...required,
-            ...(oldPrice !== undefined ? { oldPrice } : {}),
-            ...(badge !== undefined ? { badge } : {}),
+            ...cleanCreateValues(values),
+            color: values.variants?.[0]?.options.color ?? "",
             rating: 4.8,
             createdAt: serverTimestamp(),
         });
@@ -275,11 +418,29 @@ const Products = () => {
     async function update(values: ProductValues, files: File[], removedUrls: string[]) {
         if (!editing) return;
         const productRef = doc(db, "products", editing.id);
-        const { oldPrice, badge, ...required } = values;
+        const { oldPrice, slug, description, sku, categoryId, categoryName, brand,
+            compareAtPrice, costPrice, currency, lowStockThreshold, hasVariants,
+            variants, tags, status, isFeatured, weight, weightUnit, ...required } = values;
         await updateDoc(productRef, {
             ...required,
             oldPrice: oldPrice ?? deleteField(),
-            badge: badge ?? deleteField(),
+            slug: slug ?? deleteField(),
+            description: description ?? deleteField(),
+            sku: sku ?? deleteField(),
+            categoryId: categoryId ?? deleteField(),
+            categoryName: categoryName ?? deleteField(),
+            brand: brand ?? deleteField(),
+            compareAtPrice: compareAtPrice ?? deleteField(),
+            costPrice: costPrice ?? deleteField(),
+            currency: currency ?? deleteField(),
+            lowStockThreshold: lowStockThreshold ?? deleteField(),
+            hasVariants: hasVariants ?? deleteField(),
+            variants: variants ?? deleteField(),
+            tags: tags ?? deleteField(),
+            status: status ?? deleteField(),
+            isFeatured: isFeatured ?? deleteField(),
+            weight: weight ?? deleteField(),
+            weightUnit: weightUnit ?? deleteField(),
             updatedAt: serverTimestamp(),
         });
         await Promise.all(removedUrls.map(deleteImage));
