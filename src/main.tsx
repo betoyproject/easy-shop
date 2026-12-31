@@ -12,6 +12,7 @@ import Dashboard from './pages/dashboard/Dashboard';
 import Orders from './pages/dashboard/Orders';
 import ShopProvider  from './context/ShopContext';
 import ProductDetail from './pages/ProductDetail';
+import Shop from './pages/Shop';
 
 createRoot(document.getElementById('root')!).render(
     <StrictMode>
@@ -19,7 +20,7 @@ createRoot(document.getElementById('root')!).render(
         <BrowserRouter>
             <Routes>
                 <Route path="/" element={<App />} />
-                <Route path="/shop" element={<App />} />
+                <Route path="/shop" element={<Shop />} />
                 <Route path="/product/:id" element={<ProductDetail />} />
                 <Route path="/login" element={<Auth />} />
                 <Route path="/dashboard" element={<AdminRoute />}>

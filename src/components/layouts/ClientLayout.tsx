@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router';
+import { Link, useLocation, useNavigate } from 'react-router';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import { Check, ChevronDown, Heart, LogOut, Menu, Search, ShoppingBag, User as UserIcon } from 'lucide-react';
 import { auth } from '../../firebase';
@@ -8,13 +8,6 @@ import { CartDrawer, WishlistDrawer } from '../ShopDrawers';
 
 const iconBtn = 'relative grid size-10 place-items-center rounded-full hover:bg-stone-100 cursor-pointer';
 const menuItem = 'flex w-full items-center gap-2 rounded-lg p-3 hover:bg-stone-100 [&>svg]:size-4';
-
-const links = [
-    ['Home', 'home'],
-    ['New in', 'shop'],
-    ['Collections', 'categories'],
-    ['Our story', 'story'],
-];
 
 export function Brand({ onClick }: { onClick: () => void }) {
     return (
@@ -66,7 +59,7 @@ export default function Header() {
             )}
 
             <div className="bg-stone-900 px-4 py-2 text-center text-xs text-white">
-                Free delivery on orders over $75 · Easy 30-day returns
+                Demo - Easy Shop
             </div>
 
             <header className="sticky top-0 z-40 flex items-center justify-between gap-2 border-b border-stone-200 bg-white/95 px-6 py-3 backdrop-blur md:px-16">
@@ -79,11 +72,8 @@ export default function Header() {
                 <nav
                     className={`${menuOpen ? 'flex' : 'hidden'} absolute inset-x-0 top-full flex-col items-start gap-4 border-b border-stone-200 bg-white p-5 text-sm font-medium lg:static lg:flex lg:flex-row lg:gap-8 lg:border-0 lg:p-0`}
                 >
-                    {links.map(([label, id]) => (
-                        <button key={id} className="hover:text-orange-700" onClick={() => goTo(id)}>
-                            {label}
-                        </button>
-                    ))}
+                    <Link to={`/`}>Home</Link>
+                    <Link to={`/shop`}>Shop</Link>
                 </nav>
 
                 <div className="flex items-center gap-1 md:gap-3">

@@ -29,7 +29,7 @@ const ProductCard = ({
     onAddToCart,
     onSelect,
 }: ProductCardProps) => {
-    const productUrl = `product/${product.id}`;
+    const productUrl = `/product/${product.id}`;
 
     return (
         <article className="group">
