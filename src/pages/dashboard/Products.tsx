@@ -3,6 +3,7 @@ import {
     addDoc,
     collection,
     deleteDoc,
+    deleteField,
     doc,
     onSnapshot,
     orderBy,
@@ -44,6 +45,23 @@ const primary = "inline-flex items-center justify-center gap-2 rounded-lg bg-sto
 const secondary = "rounded-lg px-4 py-2 text-sm font-semibold hover:bg-stone-100 disabled:opacity-60";
 const productsRef = collection(db, "products");
 
+function saveErrorMessage(error: unknown) {
+    const message = error instanceof Error ? error.message : "";
+    if (message.includes("unsupported field value: undefined") || message.includes("invalid-argument")) {
+        return "Could not save the product because one of the optional fields is invalid. Please check the form and try again.";
+    }
+    if (message.includes("Sign in again")) {
+        return "Your session expired. Sign in again before saving.";
+    }
+    if (message.includes("Image upload failed") || message.includes("image server is unavailable")) {
+        return "The product was saved, but the new image could not be uploaded. Please try again.";
+    }
+    if (message.includes("Image delete failed")) {
+        return "The product was saved, but a removed image could not be deleted from Cloudinary.";
+    }
+    return "Could not save the product. Please try again.";
+}
+
 async function uploadImage(file: File) {
     const user = auth.currentUser;
     if (!user) throw Error("Sign in again before uploading.");
@@ -60,9 +78,30 @@ async function uploadImage(file: File) {
     return data.secure_url;
 }
 
+function cloudinaryPublicId(url: string) {
+    const match = url.match(/\/image\/upload\/v\d+\/(.+)\.[^/.]+$/);
+    return match?.[1] ? decodeURIComponent(match[1]) : undefined;
+}
+
+async function deleteImage(url: string) {
+    const user = auth.currentUser;
+    if (!user) throw Error("Sign in again before deleting.");
+    const publicId = cloudinaryPublicId(url);
+    if (!publicId?.startsWith("easy-shop/products/")) return;
+    const response = await fetch("/api/product-image", {
+        method: "DELETE",
+        headers: {
+            Authorization: "Bearer " + (await user.getIdToken()),
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ public_id: publicId }),
+    });
+    if (!response.ok) throw Error("Image delete failed.");
+}
+
 function ProductForm({ product, onSave, onCancel }: {
     product?: Product;
-    onSave: (values: ProductValues, files: File[]) => Promise<void>;
+    onSave: (values: ProductValues, files: File[], removedUrls: string[]) => Promise<void>;
     onCancel: () => void;
 }) {
     const [form, setForm] = useState({
@@ -120,9 +159,10 @@ function ProductForm({ product, onSave, onCancel }: {
                 color: form.color.trim(),
                 badge: form.badge.trim() || undefined,
                 images: entries.filter((entry) => !entry.file).map((entry) => entry.src),
-            }, entries.filter((entry) => entry.file).map((entry) => entry.file as File));
+            }, entries.filter((entry) => entry.file).map((entry) => entry.file as File),
+            product?.images.filter((src) => !entries.some((entry) => entry.src === src)) ?? []);
         } catch (err) {
-            setError(err instanceof Error ? err.message : "Could not save the product.");
+            setError(saveErrorMessage(err));
         } finally {
             setBusy(false);
         }
@@ -215,24 +255,43 @@ const Products = () => {
     }
 
     async function create(values: ProductValues, files: File[]) {
-        const uploaded = await saveImages(files);
-        await addDoc(productsRef, {
-            ...values,
-            images: [...values.images, ...uploaded],
+        const { oldPrice, badge, ...required } = values;
+        const created = await addDoc(productsRef, {
+            ...required,
+            ...(oldPrice !== undefined ? { oldPrice } : {}),
+            ...(badge !== undefined ? { badge } : {}),
             rating: 4.8,
             createdAt: serverTimestamp(),
         });
+        if (files.length) {
+            const uploaded = await saveImages(files);
+            await updateDoc(created, {
+                images: [...values.images, ...uploaded],
+            });
+        }
         dialogRef.current?.close();
     }
 
-    async function update(values: ProductValues, files: File[]) {
+    async function update(values: ProductValues, files: File[], removedUrls: string[]) {
         if (!editing) return;
-        const uploaded = await saveImages(files);
-        await updateDoc(doc(db, "products", editing.id), {
-            ...values,
-            images: [...values.images, ...uploaded],
+        const productRef = doc(db, "products", editing.id);
+        const { oldPrice, badge, ...required } = values;
+        await updateDoc(productRef, {
+            ...required,
+            oldPrice: oldPrice ?? deleteField(),
+            badge: badge ?? deleteField(),
             updatedAt: serverTimestamp(),
         });
+        await Promise.all(removedUrls.map(deleteImage));
+        await updateDoc(productRef, {
+            images: values.images,
+        });
+        if (files.length) {
+            const uploaded = await saveImages(files);
+            await updateDoc(productRef, {
+                images: [...values.images, ...uploaded],
+            });
+        }
         setDrawerOpen(false);
     }
 

@@ -16,12 +16,16 @@ export default async function productImage(
     });
     res.end(JSON.stringify(body));
   }
-  if (req.method !== "POST") return reply(405, { error: "POST required." });
+  if (!["POST", "DELETE"].includes(req.method || ""))
+    return reply(405, { error: "POST or DELETE required." });
   const authorization = req.headers.authorization;
   if (!authorization?.startsWith("Bearer "))
     return reply(401, { error: "Sign in first." });
   const contentType = req.headers["content-type"];
-  if (!["image/jpeg", "image/png", "image/webp"].includes(contentType || ""))
+  if (
+    req.method === "POST" &&
+    !["image/jpeg", "image/png", "image/webp"].includes(contentType || "")
+  )
     return reply(415, { error: "Expected a JPG, PNG or WebP image." });
   const {
     CLOUDINARY_API_KEY: key,
@@ -59,6 +63,47 @@ export default async function productImage(
       : null;
     if (roleData?.fields?.role?.stringValue !== "admin")
       return reply(403, { error: "Only administrators can upload product images." });
+
+    if (req.method === "DELETE") {
+      let raw = "";
+      for await (const part of req) raw += part.toString();
+      let publicId = "";
+      try {
+        publicId = (JSON.parse(raw) as { public_id?: string }).public_id || "";
+      } catch {
+        return reply(400, { error: "Expected a public_id." });
+      }
+      if (!publicId.startsWith("easy-shop/products/"))
+        return reply(400, { error: "Invalid product image." });
+      const timestamp = String(Math.floor(Date.now() / 1000));
+      const signature = createHash("sha256")
+        .update(
+          "invalidate=true&public_id=" +
+            publicId +
+            "&timestamp=" +
+            timestamp +
+            secret,
+        )
+        .digest("hex");
+      const destroyed = await fetch(
+        "https://api.cloudinary.com/v1_1/" + cloud + "/image/destroy",
+        {
+          method: "POST",
+          body: new URLSearchParams({
+            invalidate: "true",
+            public_id: publicId,
+            timestamp,
+            signature,
+            api_key: key,
+          }),
+          signal: AbortSignal.timeout(15000),
+        },
+      );
+      const result = await destroyed.json() as { result?: string };
+      if (!destroyed.ok || !["ok", "not found"].includes(result.result || ""))
+        return reply(502, { error: "Cloudinary could not delete the image." });
+      return reply(200, { deleted: true });
+    }
 
     let size = 0;
     const chunks: Buffer[] = [];
