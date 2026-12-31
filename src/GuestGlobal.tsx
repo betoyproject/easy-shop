@@ -4,7 +4,6 @@ import { addDoc, onSnapshot, orderBy, query, serverTimestamp, limitToLast } from
 import { chat, globalRoom, publicProfile, type Message, type Profile } from "./useChat";
 import { Composer, MessageText } from "./Composer";
 import { Avatar } from "./UserSettings";
-import "./App.css";
 
 const senderColors = ["#ff91b3", "#8bbcff", "#c2a1ff", "#63dabe", "#ffbe82", "#ff80a4"];
 
