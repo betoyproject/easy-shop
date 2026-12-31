@@ -10,13 +10,17 @@ import DashboardLayouts from './components/layouts/DashboardLayout';
 import Customers from './pages/dashboard/Customers';
 import Dashboard from './pages/dashboard/Dashboard';
 import Orders from './pages/dashboard/Orders';
+import ShopProvider  from './context/ShopContext';
+import ProductDetail from './pages/ProductDetail';
 
 createRoot(document.getElementById('root')!).render(
     <StrictMode>
+        <ShopProvider>
         <BrowserRouter>
             <Routes>
                 <Route path="/" element={<App />} />
                 <Route path="/shop" element={<App />} />
+                <Route path="/product/:id" element={<ProductDetail />} />
                 <Route path="/login" element={<Auth />} />
                 <Route path="/dashboard" element={<AdminRoute />}>
                     <Route element={<DashboardLayouts />}>
@@ -31,5 +35,6 @@ createRoot(document.getElementById('root')!).render(
                 <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
         </BrowserRouter>
+        </ShopProvider>
     </StrictMode>,
 );

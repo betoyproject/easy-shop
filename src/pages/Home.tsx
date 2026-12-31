@@ -1,361 +1,66 @@
-import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router';
-import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
-import { collection, onSnapshot } from 'firebase/firestore';
-import { auth, db } from '../firebase';
-import {
-    ArrowRight,
-    Check,
-    ChevronDown,
-    Heart,
-    Menu,
-    Minus,
-    Plus,
-    Search,
-    ShoppingBag,
-    Sparkles,
-    Star,
-    Truck,
-    User as UserIcon,
-    LogOut,
-    X,
-} from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { useLocation } from 'react-router';
+import { ArrowRight, Check, ChevronDown, Search, Sparkles, Star, Truck, X } from 'lucide-react';
 import HeroSlider from '../components/HeroSlider';
-import ProductCard, {
-    type Product,
-} from '../components/ProductCard';
+import ProductCard, { type Product } from '../components/ProductCard';
+import Header, { Brand } from '../components/layouts/ClientLayout';
+import { useShop } from '../context/ShopContext';
 
 const img = (id: string, w = 900, q = 85) =>
     `https://images.unsplash.com/photo-${id}?auto=format&fit=crop&w=${w}&q=${q}`;
 
 const categories = [
-    {
-        name: 'Women',
-        note: 'Effortless everyday style',
-        image: img('1483985988355-763728e1935b', 1000),
-    },
-    {
-        name: 'Men',
-        note: 'Modern essentials',
-        image: img('1617137968427-85924c800a22', 1000),
-    },
-    {
-        name: 'Kids',
-        note: 'Playful, soft and comfy',
-        image: img('1503454537195-1dcabb73ffb9', 1000),
-    },
+    { name: 'Women', note: 'Effortless everyday style', image: img('1483985988355-763728e1935b', 1000) },
+    { name: 'Men', note: 'Modern essentials', image: img('1617137968427-85924c800a22', 1000) },
+    { name: 'Kids', note: 'Playful, soft and comfy', image: img('1503454537195-1dcabb73ffb9', 1000) },
 ];
 
-// Shared class strings
 const primary =
     'inline-flex items-center justify-center gap-2 rounded-none bg-stone-900 px-6 py-3.5 font-semibold text-white transition hover:bg-orange-700';
-const textBtn =
-    'inline-flex items-center gap-2 font-semibold underline underline-offset-4 hover:text-blue-700';
+const textBtn = 'inline-flex items-center gap-2 font-semibold underline underline-offset-4 hover:text-blue-700';
 const eyebrow = 'mb-3 flex items-center gap-2 text-sm font-semibold text-blue-400';
 const h2 = 'font-serif text-3xl leading-tight md:text-5xl';
 const section = 'mx-auto scroll-mt-20 px-6 py-6 md:px-16 md:py-12';
 const sectionHead = 'mb-8 flex flex-wrap items-end justify-between gap-4';
-const iconBtn =
-    'relative grid size-10 place-items-center rounded-full hover:bg-stone-100 cursor-pointer';
-const overlay = 'fixed inset-0 z-50 bg-black/40';
-const drawer = 'ml-auto flex h-full w-full max-w-md flex-col bg-white p-6';
-const emptyBox =
-    'flex flex-col items-center gap-3 py-20 text-center text-stone-500 [&>svg]:size-10';
+
+function scrollTo(id: string) {
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
+}
 
 function App() {
-    const navigate = useNavigate();
-    const [currentUser, setCurrentUser] = useState<User | null>(null);
-    const [profileOpen, setProfileOpen] = useState(false);
-    const [products, setProducts] = useState<Product[]>([]);
-    const [productError, setProductError] = useState('');
+    const { products, productError, query, liked, toggleLike, addToCart, showNotice } = useShop();
+    const { state } = useLocation();
     const [category, setCategory] = useState('All');
-    const [query, setQuery] = useState('');
-    const [cartOpen, setCartOpen] = useState(false);
-    const [wishlistOpen, setWishlistOpen] = useState(false);
-    const [menuOpen, setMenuOpen] = useState(false);
     const [selected, setSelected] = useState<Product | null>(null);
-    const [liked, setLiked] = useState<string[]>([]);
-    const [cart, setCart] = useState<Record<string, number>>({});
-    const [notice, setNotice] = useState('');
 
-    useEffect(() => onAuthStateChanged(auth, setCurrentUser), []);
+    useEffect(() => {
+        if (state?.scrollTo) scrollTo(state.scrollTo);
+    }, [state]);
 
-    useEffect(
-        () =>
-            onSnapshot(
-                collection(db, 'products'),
-                (snapshot) => {
-                    const firebaseProducts = snapshot.docs.map((item) => {
-                        const data = item.data() as {
-                            name?: string;
-                            category?: Product['category'];
-                            price?: number;
-                            oldPrice?: number;
-                            rating?: number;
-                            badge?: string;
-                            images?: string[];
-                            color?: string;
-                        };
-                        const category: Product['category'] =
-                            data.category === 'Men' ||
-                            data.category === 'Kids'
-                                ? data.category
-                                : 'Women';
-                        const images = Array.isArray(data.images)
-                            ? data.images.filter(
-                                (image): image is string =>
-                                    typeof image === 'string',
-                            )
-                            : [];
-                        return {
-                            id: item.id,
-                            name: data.name || 'Easy Shop Product',
-                            category,
-                            price: Number(data.price || 0),
-                            oldPrice: data.oldPrice,
-                            rating: Number(data.rating || 4.8),
-                            badge: data.badge,
-                            image: images[0] || '',
-                            images,
-                            color: data.color || 'New',
-                        };
-                    });
-                    setProducts(
-                        firebaseProducts.length ? firebaseProducts : [],
-                    );
-                    setProductError('');
-                },
-                (error) => {
-                    setProductError(error.message);
-                    setProducts([]);
-                },
-            ),
-        [],
+    const visible = products.filter(
+        (p) =>
+            (category === 'All' || p.category === category) &&
+            p.name.toLowerCase().includes(query.toLowerCase()),
     );
 
-    const visible = useMemo(
-        () =>
-            products.filter(
-                (p) =>
-                    (category === 'All' || p.category === category) &&
-                    p.name.toLowerCase().includes(query.toLowerCase()),
-            ),
-        [products, category, query],
-    );
-
-    const cartCount = Object.values(cart).reduce(
-        (sum, value) => sum + value,
-        0,
-    );
-    const cartTotal = products.reduce(
-        (sum, p) => sum + (cart[p.id] || 0) * p.price,
-        0,
-    );
-
-    function addToCart(product: Product) {
-        setCart((current) => ({
-            ...current,
-            [product.id]: (current[product.id] || 0) + 1,
-        }));
-        setNotice(`${product.name} added to your bag`);
-        window.setTimeout(() => setNotice(''), 2200);
+    function shop(c: string) {
+        setCategory(c);
+        scrollTo('shop');
     }
-
-    function changeQty(id: string, delta: number) {
-        setCart((current) => {
-            const next = (current[id] || 0) + delta;
-            const updated = { ...current };
-            if (next <= 0) delete updated[id];
-            else updated[id] = next;
-            return updated;
-        });
-    }
-
-    function scrollTo(id: string) {
-        document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
-        setMenuOpen(false);
-    }
-
-    function signOutUser() {
-        void signOut(auth).then(() => {
-            setProfileOpen(false);
-            setNotice('Signed out of Easy Shop');
-            window.setTimeout(() => setNotice(''), 2200);
-        });
-    }
-
-    const brand = (
-        <button
-            className="font-serif text-2xl font-bold tracking-tight whitespace-nowrap"
-            onClick={() => scrollTo('home')}
-        >
-            <span className="text-blue-400">easy</span> shop
-            <span className="text-black">.</span>
-        </button>
-    );
 
     return (
-        <div className="min-h-screen bg-white text-stone-900">
-            {notice && (
-                <div
-                    role="status"
-                    className="fixed bottom-6 left-1/2 z-60 flex -translate-x-1/2 items-center gap-2 rounded-full bg-stone-900 px-5 py-3 text-sm text-white shadow-lg"
-                >
-                    <Check size={18} />
-                    {notice}
-                </div>
-            )}
-            <div className="bg-stone-900 px-4 py-2 text-center text-xs text-white">
-                Free delivery on orders over $75 · Easy 30-day returns
-            </div>
+        <div className="min-h-screen bg-white text-stone-900" id="home">
+            <Header />
 
-            <header className="sticky top-0 z-40 flex items-center justify-between gap-2 border-b border-stone-200 bg-white/95 px-6 py-3 backdrop-blur md:px-16">
-                <button
-                    className={`${iconBtn} lg:hidden`}
-                    onClick={() => setMenuOpen(!menuOpen)}
-                    aria-label="Open menu"
-                >
-                    <Menu />
-                </button>
-                {brand}
-                <nav
-                    className={`${menuOpen ? 'flex' : 'hidden'} absolute inset-x-0 top-full flex-col items-start gap-4 border-b border-stone-200 bg-white p-5 text-sm font-medium lg:static lg:flex lg:flex-row lg:gap-8 lg:border-0 lg:p-0`}
-                >
-                    {[
-                        ['Home', 'home'],
-                        ['New in', 'shop'],
-                        ['Collections', 'categories'],
-                        ['Our story', 'story'],
-                    ].map(([label, id]) => (
-                        <button
-                            key={id}
-                            className="hover:text-orange-700"
-                            onClick={() => scrollTo(id)}
-                        >
-                            {label}
-                        </button>
-                    ))}
-                </nav>
-                <div className="flex items-center gap-1 md:gap-3">
-                    <label className="hidden items-center gap-2 rounded-none bg-stone-100 px-4 py-2 md:flex">
-                        <Search size={18} />
-                        <input
-                            className="w-32 bg-transparent text-sm outline-none rounded-none"
-                            value={query}
-                            onChange={(e) => setQuery(e.target.value)}
-                            placeholder="Search"
-                            aria-label="Search products"
-                        />
-                    </label>
-                    <button
-                        className={iconBtn}
-                        aria-label="Open wishlist"
-                        onClick={() => setWishlistOpen(true)}
-                    >
-                        <Heart />
-                        <span className="absolute -top-0.5 -right-0.5 grid size-4 place-items-center rounded-full bg-orange-700 text-[10px] text-white">
-                            {liked.length}
-                        </span>
-                    </button>
-                    {currentUser ? (
-                        <div className="relative">
-                            <button
-                                className="flex items-center gap-2 text-sm"
-                                onClick={() => setProfileOpen(!profileOpen)}
-                            >
-                                <span className="grid size-8 place-items-center rounded-full bg-orange-100 font-bold text-orange-800">
-                                    {(
-                                        currentUser.displayName ||
-                                        currentUser.email ||
-                                        'B'
-                                    )
-                                        .charAt(0)
-                                        .toUpperCase()}
-                                </span>
-                                <b className="hidden xl:block">
-                                    {currentUser.displayName ||
-                                        currentUser.email?.split('@')[0] ||
-                                        'Buyer'}
-                                </b>
-                                <ChevronDown size={15} />
-                            </button>
-                            {profileOpen && (
-                                <div className="absolute top-11 right-0 w-56 rounded-none border border-stone-200 bg-white p-2 text-sm shadow-xl">
-                                    <div className="border-b border-stone-100 p-3">
-                                        <small className="block text-stone-500">
-                                            Signed in as
-                                        </small>
-                                        <b className="break-all">
-                                            {currentUser.email}
-                                        </b>
-                                    </div>
-                                    <button
-                                        className="flex w-full items-center gap-2 rounded-lg p-3 hover:bg-stone-100 [&>svg]:size-4"
-                                        onClick={() => {
-                                            setProfileOpen(false);
-                                            scrollTo('shop');
-                                        }}
-                                    >
-                                        <UserIcon /> My shopping
-                                    </button>
-                                    <button
-                                        className="flex w-full items-center gap-2 rounded-lg p-3 hover:bg-stone-100 [&>svg]:size-4"
-                                        onClick={signOutUser}
-                                    >
-                                        <LogOut /> Sign out
-                                    </button>
-                                </div>
-                            )}
-                        </div>
-                    ) : (
-                        <button
-                            className="text-sm font-semibold whitespace-nowrap"
-                            onClick={() => navigate('/login')}
-                        >
-                            Sign in
-                        </button>
-                    )}
-                    <button
-                        className="flex items-center gap-2 rounded-none bg-stone-900 px-3 py-2 text-sm text-white cursor-pointer"
-                        onClick={() => setCartOpen(true)}
-                        aria-label="Open shopping bag"
-                    >
-                        <ShoppingBag size={18} />
-                        <span className="hidden sm:inline">Bag</span>
-                        <b>{cartCount}</b>
-                    </button>
-                </div>
-            </header>
-            <HeroSlider
-                onShop={(c) => {
-                    setCategory(c);
-                    scrollTo('shop');
-                }}
-                onExplore={() => scrollTo('categories')}
-            />
+            <HeroSlider onShop={shop} onExplore={() => scrollTo('categories')} />
             <main>
                 <section className="grid gap-6 border-b border-stone-200 px-6 py-8 md:grid-cols-3 md:px-16">
                     {[
-                        {
-                            Icon: Truck,
-                            title: 'Free delivery',
-                            text: 'On orders over $75',
-                        },
-                        {
-                            Icon: Check,
-                            title: 'Easy returns',
-                            text: '30-day hassle-free returns',
-                        },
-                        {
-                            Icon: Sparkles,
-                            title: 'Better materials',
-                            text: 'Chosen for comfort & quality',
-                        },
+                        { Icon: Truck, title: 'Free delivery', text: 'On orders over $75' },
+                        { Icon: Check, title: 'Easy returns', text: '30-day hassle-free returns' },
+                        { Icon: Sparkles, title: 'Better materials', text: 'Chosen for comfort & quality' },
                     ].map(({ Icon, title, text }) => (
-                        <div
-                            key={title}
-                            className="flex items-center gap-4 md:justify-center"
-                        >
+                        <div key={title} className="flex items-center gap-4 md:justify-center">
                             <Icon className="text-blue-400" />
                             <span>
                                 <b className="block">{title}</b>
@@ -371,13 +76,7 @@ function App() {
                             <p className={eyebrow}>Find your style</p>
                             <h2 className={h2}>Shop by collection</h2>
                         </div>
-                        <button
-                            className={textBtn}
-                            onClick={() => {
-                                setCategory('All');
-                                scrollTo('shop');
-                            }}
-                        >
+                        <button className={textBtn} onClick={() => shop('All')}>
                             View all <ArrowRight size={17} />
                         </button>
                     </div>
@@ -386,10 +85,7 @@ function App() {
                             <button
                                 className="group relative h-96 overflow-hidden rounded-none text-left text-white md:h-120"
                                 key={c.name}
-                                onClick={() => {
-                                    setCategory(c.name);
-                                    scrollTo('shop');
-                                }}
+                                onClick={() => shop(c.name)}
                             >
                                 <img
                                     className="size-full object-cover transition duration-500 group-hover:scale-105"
@@ -413,12 +109,8 @@ function App() {
                             <h2 className={h2}>New &amp; noteworthy</h2>
                         </div>
                         {productError && (
-                            <p
-                                role="alert"
-                                className="mb-6 rounded-lg bg-red-50 p-3 text-sm text-red-700"
-                            >
-                                Could not load Firebase products. Showing sample
-                                products instead. {productError}
+                            <p role="alert" className="mb-6 rounded-lg bg-red-50 p-3 text-sm text-red-700">
+                                Could not load products. {productError}
                             </p>
                         )}
                         <div className="flex flex-wrap gap-2">
@@ -440,35 +132,22 @@ function App() {
                                     key={p.id}
                                     product={p}
                                     liked={liked.includes(p.id)}
-                                    onToggleWishlist={(id) =>
-                                        setLiked((current) =>
-                                            current.includes(id)
-                                                ? current.filter(
-                                                    (item) => item !== id,
-                                                )
-                                                : [...current, id],
-                                        )
-                                    }
+                                    onToggleWishlist={toggleLike}
                                     onAddToCart={addToCart}
                                     onSelect={setSelected}
                                 />
                             ))}
                         </div>
                     ) : (
-                        <div className={emptyBox}>
+                        <div className="flex flex-col items-center gap-3 py-20 text-center text-stone-500 [&>svg]:size-10">
                             <Search />
-                            <h3 className="text-xl font-semibold text-stone-900">
-                                No pieces found
-                            </h3>
+                            <h3 className="text-xl font-semibold text-stone-900">No pieces found</h3>
                             <p>Try another search or collection.</p>
                         </div>
                     )}
                 </section>
 
-                <section
-                    className="grid scroll-mt-20 bg-stone-100 lg:grid-cols-2"
-                    id="story"
-                >
+                <section className="grid scroll-mt-20 bg-stone-100 lg:grid-cols-2" id="story">
                     <img
                         className="size-full max-h-160 object-cover"
                         src={img('1445205170230-053b83016050', 1200)}
@@ -482,11 +161,9 @@ function App() {
                             More you.
                         </h2>
                         <p className="my-6 max-w-lg text-stone-600">
-                            We believe getting dressed should feel simple. Our
-                            collections are built around comfortable fabrics,
-                            thoughtful details and pieces that work together—so
-                            you can spend less time deciding and more time
-                            living.
+                            We believe getting dressed should feel simple. Our collections are built around
+                            comfortable fabrics, thoughtful details and pieces that work together—so you can spend
+                            less time deciding and more time living.
                         </p>
                         <button className={textBtn}>
                             Read our story <ArrowRight size={18} />
@@ -498,12 +175,8 @@ function App() {
                                 ['4.9/5', 'average rating'],
                             ].map(([n, l]) => (
                                 <span key={l}>
-                                    <b className="block font-serif text-3xl">
-                                        {n}
-                                    </b>
-                                    <small className="text-stone-500">
-                                        {l}
-                                    </small>
+                                    <b className="block font-serif text-3xl">{n}</b>
+                                    <small className="text-stone-500">{l}</small>
                                 </span>
                             ))}
                         </div>
@@ -512,23 +185,17 @@ function App() {
 
                 <section className="flex flex-col justify-between gap-8 bg-blue-400 px-6 py-16 text-white md:px-16 lg:flex-row lg:items-center">
                     <div>
-                        <p className="mb-3 text-sm font-semibold text-orange-100">
-                            Stay in the loop
-                        </p>
+                        <p className="mb-3 text-sm font-semibold text-orange-100">Stay in the loop</p>
                         <h2 className={h2}>A little style in your inbox.</h2>
                         <p className="mt-3 text-orange-100">
-                            New drops, useful styling notes and 10% off your
-                            first order.
+                            New drops, useful styling notes and 10% off your first order.
                         </p>
                     </div>
                     <form
                         className="flex w-full max-w-lg flex-col gap-3 sm:flex-row"
                         onSubmit={(e) => {
                             e.preventDefault();
-                            setNotice(
-                                'Welcome to Easy Shop! Check your inbox.',
-                            );
-                            window.setTimeout(() => setNotice(''), 2600);
+                            showNotice('Welcome to Easy Shop! Check your inbox.');
                         }}
                     >
                         <input
@@ -546,7 +213,7 @@ function App() {
 
             <footer className="grid gap-10 bg-stone-900 px-6 py-14 text-stone-300 sm:grid-cols-2 md:px-16 lg:grid-cols-[2fr_1fr_1fr_1fr]">
                 <div className="[&>button]:text-white">
-                    {brand}
+                    <Brand onClick={() => scrollTo('home')} />
                     <p className="mt-3 text-sm">
                         Easy clothes for everyday people.
                         <br />
@@ -556,14 +223,7 @@ function App() {
                 <div className="flex flex-col items-start gap-2">
                     <b className="text-white">Shop</b>
                     {['Women', 'Men', 'Kids'].map((c) => (
-                        <button
-                            key={c}
-                            className="hover:text-white"
-                            onClick={() => {
-                                setCategory(c);
-                                scrollTo('shop');
-                            }}
-                        >
+                        <button key={c} className="hover:text-white" onClick={() => shop(c)}>
                             {c}
                         </button>
                     ))}
@@ -572,10 +232,7 @@ function App() {
                     ['Help', 'Delivery & returns', 'Size guide', 'Contact us'],
                     ['Follow', 'Instagram', 'TikTok', 'Pinterest'],
                 ].map(([title, ...links]) => (
-                    <div
-                        key={title}
-                        className="flex flex-col items-start gap-2"
-                    >
+                    <div key={title} className="flex flex-col items-start gap-2">
                         <b className="text-white">{title}</b>
                         {links.map((l) => (
                             <button key={l} className="hover:text-white">
@@ -591,7 +248,7 @@ function App() {
 
             {selected && (
                 <div
-                    className={`${overlay} grid place-items-center p-4`}
+                    className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4"
                     onClick={() => setSelected(null)}
                 >
                     <div
@@ -605,33 +262,23 @@ function App() {
                         >
                             <X size={18} />
                         </button>
-                        <img
-                            className="h-64 w-full object-cover md:h-full"
-                            src={selected.image}
-                            alt={selected.name}
-                        />
+                        <img className="h-64 w-full object-cover md:h-full" src={selected.image} alt={selected.name} />
                         <div className="flex flex-col gap-3 p-6 md:p-8">
                             <p className={eyebrow}>
                                 {selected.category} · {selected.color}
                             </p>
-                            <h2 className="font-serif text-3xl">
-                                {selected.name}
-                            </h2>
+                            <h2 className="font-serif text-3xl">{selected.name}</h2>
                             <p className="flex items-center gap-1 text-sm [&>svg]:size-4">
-                                <Star fill="currentColor" /> {selected.rating} ·
-                                128 reviews
+                                <Star fill="currentColor" /> {selected.rating} · 128 reviews
                             </p>
                             <p className="text-stone-600">
-                                Soft, easy-wearing fabric with a relaxed fit
-                                made for all-day comfort. Designed to look good
-                                with almost everything you already own.
+                                Soft, easy-wearing fabric with a relaxed fit made for all-day comfort. Designed to
+                                look good with almost everything you already own.
                             </p>
                             <div className="text-2xl font-bold">
                                 ${selected.price}{' '}
                                 {selected.oldPrice && (
-                                    <del className="text-base font-normal text-stone-400">
-                                        ${selected.oldPrice}
-                                    </del>
+                                    <del className="text-base font-normal text-stone-400">${selected.oldPrice}</del>
                                 )}
                             </div>
                             <label className="flex items-center gap-1 text-sm font-semibold">
@@ -658,233 +305,6 @@ function App() {
                             </button>
                         </div>
                     </div>
-                </div>
-            )}
-
-            {cartOpen && (
-                <div className={overlay} onClick={() => setCartOpen(false)}>
-                    <aside
-                        className={drawer}
-                        onClick={(e) => e.stopPropagation()}
-                    >
-                        <header className="flex items-start justify-between border-b border-stone-200 pb-4">
-                            <div>
-                                <p className={eyebrow}>Your selection</p>
-                                <h2 className="font-serif text-2xl">
-                                    Shopping bag{' '}
-                                    <span className="text-stone-400">
-                                        {cartCount}
-                                    </span>
-                                </h2>
-                            </div>
-                            <button
-                                aria-label="Close bag"
-                                onClick={() => setCartOpen(false)}
-                            >
-                                <X />
-                            </button>
-                        </header>
-                        {cartCount ? (
-                            <>
-                                <div className="flex-1 space-y-5 overflow-y-auto py-5">
-                                    {products
-                                        .filter((p) => cart[p.id])
-                                        .map((p) => (
-                                            <div
-                                                className="flex gap-4"
-                                                key={p.id}
-                                            >
-                                                <img
-                                                    className="h-28 w-24 rounded-lg object-cover"
-                                                    src={p.image}
-                                                    alt={p.name}
-                                                />
-                                                <div className="flex flex-col">
-                                                    <b>{p.name}</b>
-                                                    <small className="text-stone-500">
-                                                        {p.category} · {p.color}
-                                                    </small>
-                                                    <strong>${p.price}</strong>
-                                                    <div className="mt-2 flex w-fit items-center gap-3 rounded-full border border-stone-300 px-3 py-1 [&_svg]:size-4">
-                                                        <button
-                                                            aria-label="Decrease quantity"
-                                                            onClick={() =>
-                                                                changeQty(
-                                                                    p.id,
-                                                                    -1,
-                                                                )
-                                                            }
-                                                        >
-                                                            <Minus />
-                                                        </button>
-                                                        <span>
-                                                            {cart[p.id]}
-                                                        </span>
-                                                        <button
-                                                            aria-label="Increase quantity"
-                                                            onClick={() =>
-                                                                changeQty(
-                                                                    p.id,
-                                                                    1,
-                                                                )
-                                                            }
-                                                        >
-                                                            <Plus />
-                                                        </button>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        ))}
-                                </div>
-                                <div className="space-y-3 border-t border-stone-200 pt-4">
-                                    <div className="flex justify-between">
-                                        <span>Subtotal</span>
-                                        <b>${cartTotal.toFixed(2)}</b>
-                                    </div>
-                                    <div className="flex justify-between">
-                                        <span>Delivery</span>
-                                        <b>
-                                            {cartTotal >= 75 ? 'Free' : '$6.00'}
-                                        </b>
-                                    </div>
-                                    <div className="flex justify-between text-lg">
-                                        <span>Total</span>
-                                        <b>
-                                            $
-                                            {(
-                                                cartTotal +
-                                                (cartTotal >= 75 ? 0 : 6)
-                                            ).toFixed(2)}
-                                        </b>
-                                    </div>
-                                    <button
-                                        className={`${primary} w-full`}
-                                        onClick={() =>
-                                            setNotice(
-                                                'Checkout is ready to connect to your payment provider.',
-                                            )
-                                        }
-                                    >
-                                        Secure checkout <ArrowRight />
-                                    </button>
-                                    <small className="flex items-center justify-center gap-2 text-stone-500">
-                                        <Truck size={16} /> Free delivery over
-                                        $75
-                                    </small>
-                                </div>
-                            </>
-                        ) : (
-                            <div className={emptyBox}>
-                                <ShoppingBag />
-                                <h3 className="text-xl font-semibold text-stone-900">
-                                    Your bag is empty
-                                </h3>
-                                <p>Time to find something easy to love.</p>
-                                <button
-                                    className={primary}
-                                    onClick={() => {
-                                        setCartOpen(false);
-                                        scrollTo('shop');
-                                    }}
-                                >
-                                    Start shopping
-                                </button>
-                            </div>
-                        )}
-                    </aside>
-                </div>
-            )}
-
-            {wishlistOpen && (
-                <div className={overlay} onClick={() => setWishlistOpen(false)}>
-                    <aside
-                        className={drawer}
-                        onClick={(e) => e.stopPropagation()}
-                    >
-                        <header className="flex items-start justify-between border-b border-stone-200 pb-4">
-                            <div>
-                                <p className={eyebrow}>Saved for later</p>
-                                <h2 className="font-serif text-2xl">
-                                    My wishlist{' '}
-                                    <span className="text-stone-400">
-                                        {liked.length}
-                                    </span>
-                                </h2>
-                            </div>
-                            <button
-                                aria-label="Close wishlist"
-                                onClick={() => setWishlistOpen(false)}
-                            >
-                                <X />
-                            </button>
-                        </header>
-                        {liked.length ? (
-                            <div className="flex-1 space-y-5 overflow-y-auto py-5">
-                                {products
-                                    .filter((p) => liked.includes(p.id))
-                                    .map((p) => (
-                                        <div className="flex gap-4" key={p.id}>
-                                            <img
-                                                className="h-32 w-24 rounded-lg object-cover"
-                                                src={p.image}
-                                                alt={p.name}
-                                            />
-                                            <div className="flex flex-col">
-                                                <small className="text-stone-500">
-                                                    {p.category} · {p.color}
-                                                </small>
-                                                <b>{p.name}</b>
-                                                <strong>${p.price}</strong>
-                                                <div className="mt-2 flex flex-wrap gap-2 text-sm [&_svg]:size-4">
-                                                    <button
-                                                        className="flex items-center gap-1 rounded-full bg-stone-900 px-4 py-2 text-white"
-                                                        onClick={() =>
-                                                            addToCart(p)
-                                                        }
-                                                    >
-                                                        Add to bag <Plus />
-                                                    </button>
-                                                    <button
-                                                        className="flex items-center gap-1 px-2 text-stone-500 hover:text-blue-600"
-                                                        onClick={() =>
-                                                            setLiked((v) =>
-                                                                v.filter(
-                                                                    (id) =>
-                                                                        id !==
-                                                                        p.id,
-                                                                ),
-                                                            )
-                                                        }
-                                                    >
-                                                        <X /> Remove
-                                                    </button>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    ))}
-                            </div>
-                        ) : (
-                            <div className={emptyBox}>
-                                <Heart />
-                                <h3 className="text-xl font-semibold text-stone-900">
-                                    Your wishlist is empty
-                                </h3>
-                                <p>
-                                    Tap the heart on any product to save it
-                                    here.
-                                </p>
-                                <button
-                                    className={primary}
-                                    onClick={() => {
-                                        setWishlistOpen(false);
-                                        scrollTo('shop');
-                                    }}
-                                >
-                                    Explore products
-                                </button>
-                            </div>
-                        )}
-                    </aside>
                 </div>
             )}
         </div>

@@ -1,4 +1,5 @@
 import { Heart, Plus, Star } from "lucide-react";
+import { Link } from "react-router";
 
 export type Product = {
     id: string;
@@ -28,23 +29,32 @@ const ProductCard = ({
     onAddToCart,
     onSelect,
 }: ProductCardProps) => {
+    const productUrl = `product/${product.id}`;
+
     return (
         <article className="group">
             <div className="relative aspect-3/4 overflow-hidden rounded-xl bg-stone-100">
-                <img
-                    className="absolute inset-0 size-full object-cover transition-opacity duration-300 group-hover:opacity-0"
-                    src={product.image}
-                    alt={product.name}
-                />
-                {product.images?.[1] && (
+                <Link
+                    to={productUrl}
+                    className="absolute inset-0"
+                    tabIndex={-1}
+                    aria-hidden="true"
+                >
                     <img
-                        className="absolute inset-0 size-full object-cover opacity-0 transition-opacity duration-300 group-hover:opacity-100"
-                        src={product.images[1]}
-                        alt={`${product.name} alternate view`}
+                        className="absolute inset-0 size-full object-cover transition-opacity duration-300 group-hover:opacity-0"
+                        src={product.image}
+                        alt={product.name}
                     />
-                )}
+                    {product.images?.[1] && (
+                        <img
+                            className="absolute inset-0 size-full object-cover opacity-0 transition-opacity duration-300 group-hover:opacity-100"
+                            src={product.images[1]}
+                            alt={`${product.name} alternate view`}
+                        />
+                    )}
+                </Link>
                 {product.badge && (
-                    <span className="absolute top-3 left-3 rounded-full bg-white px-3 py-1 text-xs font-semibold">
+                    <span className="pointer-events-none absolute top-3 left-3 rounded-full bg-white px-3 py-1 text-xs font-semibold">
                         {product.badge}
                     </span>
                 )}
@@ -65,8 +75,8 @@ const ProductCard = ({
                     Add to bag <Plus size={18} />
                 </button>
             </div>
-            <button
-                type="button"
+            <Link
+                to={productUrl}
                 className="mt-3 flex w-full flex-col items-start text-left"
                 onClick={() => onSelect(product)}
             >
@@ -85,7 +95,7 @@ const ProductCard = ({
                         <Star size={13} fill="currentColor" /> {product.rating}
                     </em>
                 </span>
-            </button>
+            </Link>
         </article>
     );
 };
