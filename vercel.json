@@ -1,8 +1,11 @@
 {
   "rewrites": [
+    { "source": "/shop", "destination": "/index.html" },
+    { "source": "/product/:id", "destination": "/index.html" },
     { "source": "/login", "destination": "/index.html" },
-    { "source": "/register", "destination": "/index.html" },
-    { "source": "/channel/:channelId", "destination": "/index.html" },
-    { "source": "/:personId([A-Za-z0-9_-]+)", "destination": "/index.html" }
+    { "source": "/dashboard", "destination": "/index.html" },
+    { "source": "/dashboard/products", "destination": "/index.html" },
+    { "source": "/dashboard/orders", "destination": "/index.html" },
+    { "source": "/dashboard/customers", "destination": "/index.html" }
   ]
 }
