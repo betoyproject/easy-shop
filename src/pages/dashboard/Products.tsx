@@ -1,11 +1,25 @@
-import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import {
+    addDoc,
+    collection,
+    deleteDoc,
+    doc,
+    onSnapshot,
+    orderBy,
+    query,
+    serverTimestamp,
+    updateDoc,
+} from "firebase/firestore";
 import { ImagePlus, Pencil, Plus, Trash, X } from "lucide-react";
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from "../../components/ui/drawer";
+import { auth, db } from "../../firebase";
+
+type Category = "Women" | "Men" | "Kids";
 
 type Product = {
-    id: number;
+    id: string;
     name: string;
-    category: "Women" | "Men" | "Kids";
+    category: Category;
     price: number;
     oldPrice?: number;
     rating: number;
@@ -15,15 +29,7 @@ type Product = {
 };
 
 type ProductValues = Omit<Product, "id" | "rating">;
-
-const img = (id: string) => `https://images.unsplash.com/photo-${id}?auto=format&fit=crop&w=200&q=80`;
-
-const fakeProducts: Product[] = [
-    { id: 1, name: "Linen Relaxed Shirt", category: "Women", price: 48, oldPrice: 62, rating: 4.9, badge: "Best seller", color: "Sand", images: [img("1594633312681-425c7b97ccd1")] },
-    { id: 2, name: "Everyday Denim Jacket", category: "Men", price: 72, rating: 4.8, badge: "New", color: "Blue", images: [img("1523205771623-e0faa4d2813d")] },
-    { id: 3, name: "Soft Cotton Essentials", category: "Kids", price: 29, oldPrice: 38, rating: 4.7, color: "Cream", images: [img("1519238355482-3c5c4a5d6a7b")] },
-    { id: 4, name: "Classic Pleated Dress", category: "Women", price: 68, rating: 4.9, badge: "Trending", color: "Black", images: [img("1572804013427-4d7ca7268217")] },
-];
+type ImageEntry = { src: string; file?: File };
 
 const fields = [
     { key: "name", label: "Name", type: "text", required: true },
@@ -34,45 +40,92 @@ const fields = [
 ] as const;
 
 const input = "mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 font-normal focus:outline-2 focus:outline-emerald-500";
-const primary = "inline-flex items-center justify-center gap-2 rounded-lg bg-stone-900 px-4 py-2 text-sm font-semibold text-white hover:bg-stone-700";
-const secondary = "rounded-lg px-4 py-2 text-sm font-semibold hover:bg-stone-100";
+const primary = "inline-flex items-center justify-center gap-2 rounded-lg bg-stone-900 px-4 py-2 text-sm font-semibold text-white hover:bg-stone-700 disabled:cursor-not-allowed disabled:opacity-60";
+const secondary = "rounded-lg px-4 py-2 text-sm font-semibold hover:bg-stone-100 disabled:opacity-60";
+const productsRef = collection(db, "products");
+
+async function uploadImage(file: File) {
+    const user = auth.currentUser;
+    if (!user) throw Error("Sign in again before uploading.");
+    const response = await fetch("/api/product-image", {
+        method: "POST",
+        headers: {
+            Authorization: "Bearer " + (await user.getIdToken()),
+            "Content-Type": file.type,
+        },
+        body: file,
+    });
+    const data = await response.json() as { secure_url?: string; error?: string };
+    if (!response.ok || !data.secure_url) throw Error(data.error || "Image upload failed.");
+    return data.secure_url;
+}
 
 function ProductForm({ product, onSave, onCancel }: {
     product?: Product;
-    onSave: (values: ProductValues) => void;
+    onSave: (values: ProductValues, files: File[]) => Promise<void>;
     onCancel: () => void;
 }) {
     const [form, setForm] = useState({
         name: product?.name ?? "",
-        category: product?.category ?? ("Women" as Product["category"]),
+        category: product?.category ?? ("Women" as Category),
         price: product ? String(product.price) : "",
         oldPrice: product?.oldPrice ? String(product.oldPrice) : "",
         color: product?.color ?? "",
         badge: product?.badge ?? "",
     });
-    const [images, setImages] = useState<string[]>(product?.images ?? []);
+    const [entries, setEntries] = useState<ImageEntry[]>(() =>
+        product?.images.map((src) => ({ src })) ?? [],
+    );
     const [error, setError] = useState("");
+    const [busy, setBusy] = useState(false);
 
     function addImages(e: ChangeEvent<HTMLInputElement>) {
-        const urls = Array.from(e.target.files ?? []).map((file) => URL.createObjectURL(file));
-        setImages((current) => [...current, ...urls]);
+        const files = Array.from(e.target.files ?? []);
+        const invalid = files.find((file) => !["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 5 * 1024 * 1024);
+        if (invalid) {
+            setError("Choose JPG, PNG or WebP images up to 5 MB each.");
+            e.target.value = "";
+            return;
+        }
+        setEntries((current) => [
+            ...current,
+            ...files.map((file) => ({ src: URL.createObjectURL(file), file })),
+        ]);
         setError("");
         e.target.value = "";
     }
 
-    function submit(e: FormEvent) {
-        e.preventDefault();
-        if (images.length === 0) return setError("Upload at least one image.");
+    function removeImage(index: number) {
+        const entry = entries[index];
+        if (entry.file) URL.revokeObjectURL(entry.src);
+        setEntries((current) => current.filter((_, i) => i !== index));
+    }
 
-        onSave({
-            name: form.name.trim(),
-            category: form.category,
-            price: Number(form.price),
-            oldPrice: form.oldPrice ? Number(form.oldPrice) : undefined,
-            color: form.color.trim(),
-            badge: form.badge.trim() || undefined,
-            images,
-        });
+    async function submit(e: FormEvent) {
+        e.preventDefault();
+        if (entries.length === 0) return setError("Upload at least one image.");
+        const price = Number(form.price);
+        const oldPrice = form.oldPrice ? Number(form.oldPrice) : undefined;
+        if (!Number.isFinite(price) || price <= 0 || (oldPrice !== undefined && (!Number.isFinite(oldPrice) || oldPrice <= 0))) {
+            return setError("Enter valid prices.");
+        }
+        setBusy(true);
+        setError("");
+        try {
+            await onSave({
+                name: form.name.trim(),
+                category: form.category,
+                price,
+                oldPrice,
+                color: form.color.trim(),
+                badge: form.badge.trim() || undefined,
+                images: entries.filter((entry) => !entry.file).map((entry) => entry.src),
+            }, entries.filter((entry) => entry.file).map((entry) => entry.file as File));
+        } catch (err) {
+            setError(err instanceof Error ? err.message : "Could not save the product.");
+        } finally {
+            setBusy(false);
+        }
     }
 
     return (
@@ -94,7 +147,7 @@ function ProductForm({ product, onSave, onCancel }: {
                 ))}
                 <label className="text-sm font-medium">
                     Category
-                    <select className={input} value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value as Product["category"] })}>
+                    <select className={input} value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value as Category })}>
                         <option>Women</option>
                         <option>Men</option>
                         <option>Kids</option>
@@ -105,102 +158,132 @@ function ProductForm({ product, onSave, onCancel }: {
             <div>
                 <p className="mb-2 text-sm font-medium">Images</p>
                 <div className="grid grid-cols-3 gap-3">
-                    {images.map((src, index) => (
-                        <div key={src} className="relative aspect-square">
-                            <img src={src} alt={`Product image ${index + 1}`} className="size-full rounded-lg object-cover" />
+                    {entries.map((entry, index) => (
+                        <div key={entry.src} className="relative aspect-square">
+                            <img src={entry.src} alt={`Product image ${index + 1}`} className="size-full rounded-lg object-cover" />
                             {index === 0 && <span className="absolute bottom-1 left-1 rounded bg-white px-1.5 text-xs font-medium">Cover</span>}
-                            <button type="button" aria-label={`Remove image ${index + 1}`} className="absolute top-1 right-1 rounded-full bg-white p-1 shadow" onClick={() => setImages(images.filter((_, i) => i !== index))}>
+                            <button type="button" aria-label={`Remove image ${index + 1}`} className="absolute top-1 right-1 rounded-full bg-white p-1 shadow" onClick={() => removeImage(index)}>
                                 <X className="size-3.5" />
                             </button>
                         </div>
                     ))}
                     <label className="flex aspect-square cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-stone-300 text-xs text-stone-500 hover:bg-stone-50 focus-within:outline-2 focus-within:outline-emerald-500">
-                        <ImagePlus className="size-5" />
-                        Upload
-                        <input type="file" accept="image/*" multiple className="sr-only" onChange={addImages} />
+                        <ImagePlus className="size-5" /> Upload
+                        <input type="file" accept="image/jpeg,image/png,image/webp" multiple className="sr-only" onChange={addImages} disabled={busy} />
                     </label>
                 </div>
                 {error && <p role="alert" className="mt-2 text-sm text-red-600">{error}</p>}
             </div>
 
             <div className="flex justify-end gap-3">
-                <button type="button" className={secondary} onClick={onCancel}>Cancel</button>
-                <button type="submit" className={primary}>{product ? "Save changes" : "Add product"}</button>
+                <button type="button" className={secondary} onClick={onCancel} disabled={busy}>Cancel</button>
+                <button type="submit" className={primary} disabled={busy}>{busy ? "Saving..." : product ? "Save changes" : "Add product"}</button>
             </div>
         </form>
     );
 }
 
 const Products = () => {
-    const [products, setProducts] = useState<Product[]>(fakeProducts);
+    const [products, setProducts] = useState<Product[]>([]);
     const [editing, setEditing] = useState<Product>();
     const [drawerOpen, setDrawerOpen] = useState(false);
     const [createOpen, setCreateOpen] = useState(false);
+    const [loading, setLoading] = useState(true);
+    const [pageError, setPageError] = useState("");
     const dialogRef = useRef<HTMLDialogElement>(null);
+
+    useEffect(() => onSnapshot(
+        query(productsRef, orderBy("createdAt", "desc")),
+        (snapshot) => {
+            setProducts(snapshot.docs.map((item) => ({ id: item.id, ...item.data() } as Product)));
+            setLoading(false);
+            setPageError("");
+        },
+        (error) => {
+            setPageError(error.message);
+            setLoading(false);
+        },
+    ), []);
 
     function openCreate() {
         setCreateOpen(true);
         dialogRef.current?.showModal();
     }
 
-    function create(values: ProductValues) {
-        setProducts((current) => [...current, { ...values, id: Math.max(0, ...current.map((p) => p.id)) + 1, rating: 4.8 }]);
+    async function saveImages(files: File[]) {
+        return Promise.all(files.map(uploadImage));
+    }
+
+    async function create(values: ProductValues, files: File[]) {
+        const uploaded = await saveImages(files);
+        await addDoc(productsRef, {
+            ...values,
+            images: [...values.images, ...uploaded],
+            rating: 4.8,
+            createdAt: serverTimestamp(),
+        });
         dialogRef.current?.close();
     }
 
-    function update(values: ProductValues) {
-        setProducts((current) => current.map((p) => (p.id === editing?.id ? { ...p, ...values } : p)));
+    async function update(values: ProductValues, files: File[]) {
+        if (!editing) return;
+        const uploaded = await saveImages(files);
+        await updateDoc(doc(db, "products", editing.id), {
+            ...values,
+            images: [...values.images, ...uploaded],
+            updatedAt: serverTimestamp(),
+        });
         setDrawerOpen(false);
+    }
+
+    async function remove(product: Product) {
+        if (!window.confirm(`Delete "${product.name}"?`)) return;
+        try {
+            await deleteDoc(doc(db, "products", product.id));
+        } catch (error) {
+            setPageError(error instanceof Error ? error.message : "Could not delete the product.");
+        }
     }
 
     return (
         <>
             <div className="flex flex-wrap items-center justify-between gap-4">
                 <h1 className="text-2xl font-bold">Products</h1>
-                <button type="button" className={primary} onClick={openCreate}>
-                    <Plus className="size-4" /> Add product
-                </button>
+                <button type="button" className={primary} onClick={openCreate}><Plus className="size-4" /> Add product</button>
             </div>
-
-            <div className="overflow-x-auto  border border-stone-200 bg-white">
-                <table className="w-full min-w-160 text-left text-sm">
-                    <thead className="bg-stone-100 text-stone-600">
-                        <tr>
-                            {["Product", "Category", "Color", "Price", "Badge"].map((h) => (
-                                <th key={h} className="px-4 py-3 font-semibold">{h}</th>
-                            ))}
-                            <th className="px-4 py-3"><span className="sr-only">Actions</span></th>
-                        </tr>
-                    </thead>
-                    <tbody className="divide-y divide-stone-100">
-                        {products.map((p) => (
-                            <tr key={p.id} className="hover:bg-stone-50">
-                                <td className="px-4 py-3">
-                                    <div className="flex items-center gap-3">
+            {pageError && <p role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">{pageError}</p>}
+            {loading ? <p className="mt-8 text-stone-500">Loading products...</p> : (
+                <div className="mt-6 overflow-x-auto border border-stone-200 bg-white">
+                    <table className="w-full min-w-160 text-left text-sm">
+                        <thead className="bg-stone-100 text-stone-600">
+                            <tr>
+                                {["Product", "Category", "Color", "Price", "Badge"].map((h) => <th key={h} className="px-4 py-3 font-semibold">{h}</th>)}
+                                <th className="px-4 py-3"><span className="sr-only">Actions</span></th>
+                            </tr>
+                        </thead>
+                        <tbody className="divide-y divide-stone-100">
+                            {products.map((p) => (
+                                <tr key={p.id} className="hover:bg-stone-50">
+                                    <td className="px-4 py-3"><div className="flex items-center gap-3">
                                         <img src={p.images[0]} alt="" className="size-12 rounded-lg bg-stone-100 object-cover" />
                                         <span className="font-medium">{p.name}</span>
                                         {p.images.length > 1 && <span className="text-xs text-stone-500">+{p.images.length - 1}</span>}
-                                    </div>
-                                </td>
-                                <td className="px-4 py-3">{p.category}</td>
-                                <td className="px-4 py-3">{p.color}</td>
-                                <td className="px-4 py-3">
-                                    ${p.price} {p.oldPrice && <del className="text-stone-400">${p.oldPrice}</del>}
-                                </td>
-                                <td className="px-4 py-3">{p.badge || "-"}</td>
-                                <td className="px-4 py-3 text-right">
-                                    <button type="button" aria-label={`Edit ${p.name}`} className="rounded-lg p-2 hover:bg-stone-200 cursor-pointer" onClick={() => { setEditing(p); setDrawerOpen(true); }}>
-                                        <Pencil className="size-4" />
-                                    </button>
-                                    <button type="button" aria-label={`Edit ${p.name}`} className="rounded-lg p-2 hover:bg-red-400 cursor-pointer">
-                                        <Trash className="size-4" />
-                                    </button>
-                                </td>
-                            </tr>
-                        ))}
-                    </tbody>
-                </table>
-            </div>
+                                    </div></td>
+                                    <td className="px-4 py-3">{p.category}</td>
+                                    <td className="px-4 py-3">{p.color}</td>
+                                    <td className="px-4 py-3">${p.price} {p.oldPrice && <del className="text-stone-400">${p.oldPrice}</del>}</td>
+                                    <td className="px-4 py-3">{p.badge || "-"}</td>
+                                    <td className="px-4 py-3 text-right">
+                                        <button type="button" aria-label={`Edit ${p.name}`} className="rounded-lg p-2 hover:bg-stone-200 cursor-pointer" onClick={() => { setEditing(p); setDrawerOpen(true); }}><Pencil className="size-4" /></button>
+                                        <button type="button" aria-label={`Delete ${p.name}`} className="rounded-lg p-2 hover:bg-red-400 cursor-pointer" onClick={() => void remove(p)}><Trash className="size-4" /></button>
+                                    </td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                    {products.length === 0 && <p className="p-8 text-center text-stone-500">No products yet.</p>}
+                </div>
+            )}
 
             <dialog ref={dialogRef} onClose={() => setCreateOpen(false)} className="m-auto w-[min(32rem,calc(100%-2rem))] rounded-2xl p-6 shadow-xl backdrop:bg-black/40">
                 <h2 className="mb-5 text-xl font-bold">Add product</h2>
@@ -209,9 +292,7 @@ const Products = () => {
 
             <Drawer open={drawerOpen} onOpenChange={setDrawerOpen} swipeDirection="right">
                 <DrawerContent className="w-full! max-w-xl! rounded-none!">
-                    <DrawerHeader>
-                        <DrawerTitle>Edit product</DrawerTitle>
-                    </DrawerHeader>
+                    <DrawerHeader><DrawerTitle>Edit product</DrawerTitle></DrawerHeader>
                     <div className="min-h-0 flex-1 overflow-y-auto p-4">
                         {editing && <ProductForm key={editing.id} product={editing} onSave={update} onCancel={() => setDrawerOpen(false)} />}
                     </div>

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
-import { auth } from '../firebase';
+import { collection, onSnapshot } from 'firebase/firestore';
+import { auth, db } from '../firebase';
 import {
     ArrowRight,
     Check,
@@ -20,130 +21,12 @@ import {
     X,
 } from 'lucide-react';
 import HeroSlider from '../components/HeroSlider';
-
-type Product = {
-    id: number;
-    name: string;
-    category: 'Women' | 'Men' | 'Kids';
-    price: number;
-    oldPrice?: number;
-    rating: number;
-    badge?: string;
-    image: string;
-    color: string;
-};
+import ProductCard, {
+    type Product,
+} from '../components/ProductCard';
 
 const img = (id: string, w = 900, q = 85) =>
     `https://images.unsplash.com/photo-${id}?auto=format&fit=crop&w=${w}&q=${q}`;
-
-const defaultProducts: Product[] = [
-    {
-        id: 1,
-        name: 'Linen Relaxed Shirt',
-        category: 'Women',
-        price: 48,
-        oldPrice: 62,
-        rating: 4.9,
-        badge: 'Best seller',
-        image: img('1594633312681-425c7b97ccd1'),
-        color: 'Sand',
-    },
-    {
-        id: 2,
-        name: 'Everyday Denim Jacket',
-        category: 'Men',
-        price: 72,
-        rating: 4.8,
-        badge: 'New',
-        image: img('1523205771623-e0faa4d2813d'),
-        color: 'Blue',
-    },
-    {
-        id: 3,
-        name: 'Soft Cotton Essentials',
-        category: 'Kids',
-        price: 29,
-        oldPrice: 38,
-        rating: 4.7,
-        image: img('1519238355482-3c5c4a5d6a7b'),
-        color: 'Cream',
-    },
-    {
-        id: 4,
-        name: 'Classic Pleated Dress',
-        category: 'Women',
-        price: 68,
-        rating: 4.9,
-        badge: 'Trending',
-        image: img('1572804013427-4d7ca7268217'),
-        color: 'Black',
-    },
-    {
-        id: 5,
-        name: 'Oxford Weekend Shirt',
-        category: 'Men',
-        price: 54,
-        oldPrice: 66,
-        rating: 4.6,
-        image: img('1602810318383-e386cc2a3ccf'),
-        color: 'White',
-    },
-    {
-        id: 6,
-        name: 'Sunny Day Overalls',
-        category: 'Kids',
-        price: 35,
-        rating: 4.8,
-        badge: 'New',
-        image: img('1596755389378-c31d21fd1273'),
-        color: 'Yellow',
-    },
-    {
-        id: 7,
-        name: 'Tailored City Blazer',
-        category: 'Women',
-        price: 89,
-        oldPrice: 110,
-        rating: 4.9,
-        badge: 'Limited',
-        image: img('1594633313593-bab3825d0caf'),
-        color: 'Stone',
-    },
-    {
-        id: 8,
-        name: 'Premium Knit Polo',
-        category: 'Men',
-        price: 58,
-        rating: 4.7,
-        image: img('1626497764746-6dc36546b388'),
-        color: 'Olive',
-    },
-];
-
-function loadProducts(): Product[] {
-    try {
-        const saved = JSON.parse(
-            localStorage.getItem('easyshop.products') || 'null',
-        );
-        if (!Array.isArray(saved)) return defaultProducts;
-        return saved.map((p: Partial<Product>) => ({
-            id: Number(p.id),
-            name: String(p.name || 'Easy Shop Product'),
-            category:
-                p.category === 'Men' || p.category === 'Kids'
-                    ? p.category
-                    : 'Women',
-            price: Number(p.price || 0),
-            oldPrice: p.oldPrice,
-            rating: Number(p.rating || 4.8),
-            badge: p.badge || 'New',
-            image: String(p.image || defaultProducts[0].image),
-            color: String(p.color || 'New'),
-        }));
-    } catch {
-        return defaultProducts;
-    }
-}
 
 const categories = [
     {
@@ -183,18 +66,72 @@ function App() {
     const navigate = useNavigate();
     const [currentUser, setCurrentUser] = useState<User | null>(null);
     const [profileOpen, setProfileOpen] = useState(false);
-    const products = useMemo(loadProducts, []);
+    const [products, setProducts] = useState<Product[]>([]);
+    const [productError, setProductError] = useState('');
     const [category, setCategory] = useState('All');
     const [query, setQuery] = useState('');
     const [cartOpen, setCartOpen] = useState(false);
     const [wishlistOpen, setWishlistOpen] = useState(false);
     const [menuOpen, setMenuOpen] = useState(false);
     const [selected, setSelected] = useState<Product | null>(null);
-    const [liked, setLiked] = useState<number[]>([]);
-    const [cart, setCart] = useState<Record<number, number>>({});
+    const [liked, setLiked] = useState<string[]>([]);
+    const [cart, setCart] = useState<Record<string, number>>({});
     const [notice, setNotice] = useState('');
 
     useEffect(() => onAuthStateChanged(auth, setCurrentUser), []);
+
+    useEffect(
+        () =>
+            onSnapshot(
+                collection(db, 'products'),
+                (snapshot) => {
+                    const firebaseProducts = snapshot.docs.map((item) => {
+                        const data = item.data() as {
+                            name?: string;
+                            category?: Product['category'];
+                            price?: number;
+                            oldPrice?: number;
+                            rating?: number;
+                            badge?: string;
+                            images?: string[];
+                            color?: string;
+                        };
+                        const category: Product['category'] =
+                            data.category === 'Men' ||
+                            data.category === 'Kids'
+                                ? data.category
+                                : 'Women';
+                        const images = Array.isArray(data.images)
+                            ? data.images.filter(
+                                (image): image is string =>
+                                    typeof image === 'string',
+                            )
+                            : [];
+                        return {
+                            id: item.id,
+                            name: data.name || 'Easy Shop Product',
+                            category,
+                            price: Number(data.price || 0),
+                            oldPrice: data.oldPrice,
+                            rating: Number(data.rating || 4.8),
+                            badge: data.badge,
+                            image: images[0] || '',
+                            images,
+                            color: data.color || 'New',
+                        };
+                    });
+                    setProducts(
+                        firebaseProducts.length ? firebaseProducts : [],
+                    );
+                    setProductError('');
+                },
+                (error) => {
+                    setProductError(error.message);
+                    setProducts([]);
+                },
+            ),
+        [],
+    );
 
     const visible = useMemo(
         () =>
@@ -224,7 +161,7 @@ function App() {
         window.setTimeout(() => setNotice(''), 2200);
     }
 
-    function changeQty(id: number, delta: number) {
+    function changeQty(id: string, delta: number) {
         setCart((current) => {
             const next = (current[id] || 0) + delta;
             const updated = { ...current };
@@ -475,6 +412,15 @@ function App() {
                             <p className={eyebrow}>Fresh for you</p>
                             <h2 className={h2}>New &amp; noteworthy</h2>
                         </div>
+                        {productError && (
+                            <p
+                                role="alert"
+                                className="mb-6 rounded-lg bg-red-50 p-3 text-sm text-red-700"
+                            >
+                                Could not load Firebase products. Showing sample
+                                products instead. {productError}
+                            </p>
+                        )}
                         <div className="flex flex-wrap gap-2">
                             {['All', 'Women', 'Men', 'Kids'].map((c) => (
                                 <button
@@ -490,72 +436,22 @@ function App() {
                     {visible.length ? (
                         <div className="grid grid-cols-2 gap-x-4 gap-y-10 lg:grid-cols-4">
                             {visible.map((p) => (
-                                <article className="group" key={p.id}>
-                                    <div className="relative aspect-3/4 overflow-hidden rounded-xl bg-stone-100">
-                                        <img
-                                            className="size-full object-cover"
-                                            src={p.image}
-                                            alt={p.name}
-                                        />
-                                        {p.badge && (
-                                            <span className="absolute top-3 left-3 rounded-full bg-white px-3 py-1 text-xs font-semibold">
-                                                {p.badge}
-                                            </span>
-                                        )}
-                                        <button
-                                            aria-label="Toggle wishlist"
-                                            className={`absolute top-3 right-3 grid size-9 place-items-center rounded-full bg-white ${liked.includes(p.id) ? 'text-blue-600' : ''}`}
-                                            onClick={() =>
-                                                setLiked((v) =>
-                                                    v.includes(p.id)
-                                                        ? v.filter(
-                                                            (x) => x !== p.id,
-                                                        )
-                                                        : [...v, p.id],
+                                <ProductCard
+                                    key={p.id}
+                                    product={p}
+                                    liked={liked.includes(p.id)}
+                                    onToggleWishlist={(id) =>
+                                        setLiked((current) =>
+                                            current.includes(id)
+                                                ? current.filter(
+                                                    (item) => item !== id,
                                                 )
-                                            }
-                                        >
-                                            <Heart
-                                                size={18}
-                                                fill={
-                                                    liked.includes(p.id)
-                                                        ? 'currentColor'
-                                                        : 'none'
-                                                }
-                                            />
-                                        </button>
-                                        <button
-                                            className="absolute inset-x-3 bottom-3 flex items-center justify-center gap-2 rounded-full bg-white py-2.5 text-sm font-semibold transition md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
-                                            onClick={() => addToCart(p)}
-                                        >
-                                            Add to bag <Plus size={18} />
-                                        </button>
-                                    </div>
-                                    <button
-                                        className="mt-3 flex w-full flex-col items-start text-left"
-                                        onClick={() => setSelected(p)}
-                                    >
-                                        <small className="text-stone-500">
-                                            {p.category} · {p.color}
-                                        </small>
-                                        <b>{p.name}</b>
-                                        <span className="mt-1 flex w-full items-center gap-2">
-                                            <strong>${p.price}</strong>
-                                            {p.oldPrice && (
-                                                <del className="text-sm text-stone-400">
-                                                    ${p.oldPrice}
-                                                </del>
-                                            )}
-                                            <em className="ml-auto flex items-center gap-1 text-sm not-italic">
-                                                <Star
-                                                    size={13}
-                                                    fill="currentColor"
-                                                />{' '}
-                                                {p.rating}
-                                            </em>
-                                        </span>
-                                    </button>
-                                </article>
+                                                : [...current, id],
+                                        )
+                                    }
+                                    onAddToCart={addToCart}
+                                    onSelect={setSelected}
+                                />
                             ))}
                         </div>
                     ) : (
