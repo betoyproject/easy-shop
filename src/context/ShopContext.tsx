@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { collection, onSnapshot } from 'firebase/firestore';
-import { db } from '../firebase';
+import { onAuthStateChanged } from 'firebase/auth';
+import { collection, doc, getDoc, onSnapshot, setDoc } from 'firebase/firestore';
+import { auth, db } from '../firebase';
 import type { Product } from '../components/ProductCard';
 
 function useShopState() {
@@ -11,6 +12,7 @@ function useShopState() {
     const [cart, setCart] = useState<Record<string, number>>({});
     const [notice, setNotice] = useState('');
     const timer = useRef<number | undefined>(undefined);
+    const uid = useRef<string | undefined>(undefined);
 
     useEffect(
         () =>
@@ -43,6 +45,7 @@ function useShopState() {
                             };
                         }),
                     );
+
                     setProductError('');
                 },
                 (error) => {
@@ -53,31 +56,117 @@ function useShopState() {
         [],
     );
 
+    useEffect(
+        () =>
+            onAuthStateChanged(auth, async (user) => {
+                uid.current = user?.uid;
+                if (!user) {
+                    setLiked([]);
+                    setCart({});
+                    return;
+                }
+                try {
+                    const snapshot = await getDoc(doc(db, 'easyShopUsers', user.uid));
+                    const data = snapshot.data();
+                    setLiked(
+                        Array.isArray(data?.wishlist)
+                            ? data.wishlist.filter((id: unknown): id is string => typeof id === 'string')
+                            : [],
+                    );
+                    const bag = data?.bag;
+                    setCart(
+                        bag && typeof bag === 'object'
+                            ? Object.entries(bag as Record<string, unknown>).reduce<Record<string, number>>(
+                                  (result, [id, quantity]) => {
+                                      if (
+                                          typeof quantity === 'number' &&
+                                          Number.isFinite(quantity) &&
+                                          quantity > 0
+                                      ) result[id] = quantity;
+                                      return result;
+                                  },
+                                  {},
+                              )
+                            : {},
+                    );
+                } catch {
+                    showNotice('Could not load your wishlist and bag.');
+                }
+            }),
+        [],
+    );
+
     function showNotice(message: string) {
         window.clearTimeout(timer.current);
         setNotice(message);
         timer.current = window.setTimeout(() => setNotice(''), 2200);
     }
 
+    function requireUser(message: string) {
+        if (!uid.current) {
+            showNotice(message);
+            return false;
+        }
+        return true;
+    }
+
+    async function persistWishlist(next: string[]) {
+        if (!uid.current) return;
+        try {
+            await setDoc(
+                doc(db, 'easyShopUsers', uid.current),
+                { wishlist: next },
+                { merge: true },
+            );
+        } catch {
+            showNotice('Could not save your wishlist. Please try again.');
+        }
+    }
+
+    async function persistBag(next: Record<string, number>) {
+        if (!uid.current) return;
+        try {
+            await setDoc(
+                doc(db, 'easyShopUsers', uid.current),
+                { bag: next },
+                { merge: true },
+            );
+        } catch {
+            showNotice('Could not save your bag. Please try again.');
+        }
+    }
+
     function addToCart(product: Product) {
-        setCart((current) => ({ ...current, [product.id]: (current[product.id] || 0) + 1 }));
+        if (!requireUser('Sign in to add products to your bag.')) return;
+        setCart((current) => {
+            const next = { ...current, [product.id]: (current[product.id] || 0) + 1 };
+            void persistBag(next);
+            return next;
+        });
         showNotice(`${product.name} added to your bag`);
     }
 
     function changeQty(id: string, delta: number) {
+        if (!requireUser('Sign in to update your bag.')) return;
         setCart((current) => {
             const next = (current[id] || 0) + delta;
             const updated = { ...current };
             if (next <= 0) delete updated[id];
             else updated[id] = next;
+            void persistBag(updated);
             return updated;
         });
     }
 
     function toggleLike(id: string) {
-        setLiked((current) =>
-            current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
-        );
+        if (!requireUser('Sign in to save products to your wishlist.')) return;
+        setLiked((current) => {
+            const next = current.includes(id)
+                ? current.filter((item) => item !== id)
+                : [...current, id];
+            void persistWishlist(next);
+            return next;
+        });
     }
 
     const cartCount = Object.values(cart).reduce((sum, value) => sum + value, 0);

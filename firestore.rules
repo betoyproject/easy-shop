@@ -12,6 +12,12 @@ service cloud.firestore {
       allow create: if signed() && uid() == user
         && request.resource.data.role == 'buyer'
         && request.resource.data.keys().hasOnly(['role','email','name','createdAt']);
+      allow update: if signed() && uid() == user
+        && request.resource.data.keys().hasOnly([
+          'role','email','name','createdAt','wishlist','bag'
+        ])
+        && request.resource.data.get('wishlist', []) is list
+        && request.resource.data.get('bag', {}) is map;
     }
     match /products/{product} {
       allow read: if true;
